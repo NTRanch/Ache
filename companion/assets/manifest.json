@@ -1,0 +1,23 @@
+{
+ "blend": "/home/phaedrus/.local/share/pax/lana-rung2-20261127/build/lana.blend",
+ "blend_sha256": "c6d225881603d3d7bf43517c5aeacbffd7beed3a91a5e784f7deb1598d2e9cb2",
+ "cell": [
+  240,
+  480
+ ],
+ "cols": 12,
+ "clips": {
+  "idle.t1": {
+   "frames": 96,
+   "freeze_sha256": "40f1df0c8f4dc3d3f3957eb41903cab65325fe6e1e66282a1b7da0e17304efb9",
+   "rig": "3851eebd1050123f4e9a21b0e045f6559cfe581db04d60c3bf17b5ad75bf4bf2",
+   "source": "lana/companion/idle.t1"
+  },
+  "finger_gun.t1": {
+   "frames": 48,
+   "freeze_sha256": "ce7b6617be7bf92063c5127ba8ac935006a7259ceaef6714555b2b3d606f6d8c",
+   "rig": "3851eebd1050123f4e9a21b0e045f6559cfe581db04d60c3bf17b5ad75bf4bf2",
+   "source": "lana/companion/finger_gun.t1"
+  }
+ }
+}

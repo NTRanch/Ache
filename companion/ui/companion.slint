@@ -1,0 +1,256 @@
+// Lana desktop companion — SPIKE UI (2026-11-28).
+// Grammar: REST (idle strip) -> hover BLOOM (six hexagons unfold) ->
+// ARMED -> click -> GESTURE (finger-gun strip) -> PANEL pops beside her.
+// All state lives in Rust (src/main.rs); this file is a pure view.
+
+component HexButton inherits Rectangle {
+    in property <string> label;
+    in property <brush> fill-color;
+    in property <float> b;            // bloom 0..1 (animated by caller binding)
+    callback chosen;
+    width: (34 + 44 * root.b) * 1px;
+    height: (34 + 44 * root.b) * 1px;
+    opacity: root.b;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        commands: "M 96 50 L 73 89.8 L 27 89.8 L 4 50 L 27 10.2 L 73 10.2 Z";
+        fill: root.fill-color;
+        stroke: #cfd6ff;
+        stroke-width: 1.5px;
+    }
+    Text {
+        text: root.label;
+        color: #f2f3fa;
+        font-size: 11px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        clicked => { root.chosen(); }
+    }
+}
+
+export component AppWindow inherits Window {
+    width: 940px;
+    height: 720px;
+    no-frame: true;
+    background: transparent;
+    title: "ache companion — Lana (spike)";
+
+    // ---- view state driven from Rust ----
+    in property <image> strip;
+    in property <int> strip-rows: 8;
+    in property <int> frame: 0;
+    in property <float> bloom: 0;          // 0 rest, 1 bloomed (target)
+    in property <bool> panel-open: false;
+    in property <string> panel-title: "";
+    in property <string> panel-body: "";
+    in property <int> panel-kind: 0;       // 0 normal, 1 stop, 2 error
+    in property <string> status-line: "ache companion — spike";
+
+    callback hex-clicked(int);
+    callback figure-enter;
+    callback figure-exit;
+    callback figure-clicked;
+    callback dismiss-clicked;
+    callback close-panel;
+
+    forward-focus: fs;
+    init => { fs.focus(); }
+    fs := FocusScope {
+        width: 100%;
+        height: 100%;
+        key-pressed(event) => {
+            if (event.text == Key.Escape) {
+                root.dismiss-clicked();
+                return accept;
+            }
+            return reject;
+        }
+
+        // click-away dismiss layer (below everything else)
+        TouchArea {
+            clicked => { root.dismiss-clicked(); }
+        }
+
+        // floor shadow under her feet
+        Rectangle {
+            x: 545px;
+            y: 618px;
+            width: 250px;
+            height: 34px;
+            border-radius: 17px;
+            background: @radial-gradient(circle, #00000088 0%, #00000000 70%);
+        }
+
+        // ---- Lana figure: clipped strip viewport, right side ----
+        figure := Rectangle {
+            x: 520px;
+            y: 40px;
+            width: 300px;
+            height: 600px;
+            clip: true;
+            Image {
+                source: root.strip;
+                image-fit: fill;
+                width: 3600px;
+                height: root.strip-rows * 600px;
+                x: -mod(root.frame, 12) * 300px;
+                y: -floor(root.frame / 12) * 600px;
+            }
+            TouchArea {
+                changed has-hover => {
+                    if (self.has-hover) { root.figure-enter(); } else { root.figure-exit(); }
+                }
+                clicked => { root.figure-clicked(); }
+            }
+        }
+
+        // status pill under the figure
+        Rectangle {
+            x: 520px;
+            y: 656px;
+            width: 300px;
+            height: 30px;
+            border-radius: 15px;
+            background: #14161fcc;
+            Text {
+                text: root.status-line;
+                color: #aab1c8;
+                font-size: 11px;
+                horizontal-alignment: center;
+                vertical-alignment: center;
+            }
+        }
+
+        // ---- hexagon bloom: ring around her upper body ----
+        // center (670, 250); unit dirs clockwise from top.
+        hex0 := HexButton {
+            property <float> bb: root.bloom;
+            animate bb { duration: 240ms; delay: 0ms; easing: ease-out; }
+            b: self.bb;
+            x: 670px + 0.0 * (36px + 118px * self.bb) - self.width / 2;
+            y: 250px + -1.0 * (36px + 118px * self.bb) - self.height / 2;
+            label: "Status";
+            fill-color: #3b4a8f;
+            chosen => { root.hex-clicked(0); }
+        }
+        hex1 := HexButton {
+            property <float> bb: root.bloom;
+            animate bb { duration: 240ms; delay: 45ms; easing: ease-out; }
+            b: self.bb;
+            x: 670px + 0.866 * (36px + 118px * self.bb) - self.width / 2;
+            y: 250px + -0.5 * (36px + 118px * self.bb) - self.height / 2;
+            label: "Devices";
+            fill-color: #3b4a8f;
+            chosen => { root.hex-clicked(1); }
+        }
+        hex2 := HexButton {
+            property <float> bb: root.bloom;
+            animate bb { duration: 240ms; delay: 90ms; easing: ease-out; }
+            b: self.bb;
+            x: 670px + 0.866 * (36px + 118px * self.bb) - self.width / 2;
+            y: 250px + 0.5 * (36px + 118px * self.bb) - self.height / 2;
+            label: "Patterns";
+            fill-color: #5a3b8f;
+            chosen => { root.hex-clicked(2); }
+        }
+        hex3 := HexButton {
+            property <float> bb: root.bloom;
+            animate bb { duration: 240ms; delay: 135ms; easing: ease-out; }
+            b: self.bb;
+            x: 670px + 0.0 * (36px + 118px * self.bb) - self.width / 2;
+            y: 250px + 1.0 * (36px + 118px * self.bb) - self.height / 2;
+            label: "STOP";
+            fill-color: #a1232a;
+            chosen => { root.hex-clicked(3); }
+        }
+        hex4 := HexButton {
+            property <float> bb: root.bloom;
+            animate bb { duration: 240ms; delay: 180ms; easing: ease-out; }
+            b: self.bb;
+            x: 670px + -0.866 * (36px + 118px * self.bb) - self.width / 2;
+            y: 250px + 0.5 * (36px + 118px * self.bb) - self.height / 2;
+            label: "Power";
+            fill-color: #5a3b8f;
+            chosen => { root.hex-clicked(4); }
+        }
+        hex5 := HexButton {
+            property <float> bb: root.bloom;
+            animate bb { duration: 240ms; delay: 225ms; easing: ease-out; }
+            b: self.bb;
+            x: 670px + -0.866 * (36px + 118px * self.bb) - self.width / 2;
+            y: 250px + -0.5 * (36px + 118px * self.bb) - self.height / 2;
+            label: "Pairing";
+            fill-color: #2e6f6a;
+            chosen => { root.hex-clicked(5); }
+        }
+
+        // ---- panel: pops beside her (left), at her aim side ----
+        panel := Rectangle {
+            property <float> pop: root.panel-open ? 1 : 0;
+            animate pop { duration: 170ms; easing: ease-out; }
+            x: 36px;
+            y: 96px + (1 - self.pop) * 16px;
+            width: 424px;
+            height: 500px;
+            opacity: self.pop;
+            visible: self.pop > 0.02;
+            border-radius: 14px;
+            background: #171a24f2;
+            border-width: 1px;
+            border-color: root.panel-kind == 1 ? #a1232a : (root.panel-kind == 2 ? #b98a2e : #39406b);
+            VerticalLayout {
+                padding: 18px;
+                spacing: 10px;
+                HorizontalLayout {
+                    Text {
+                        text: root.panel-title;
+                        color: #f2f3fa;
+                        font-size: 19px;
+                        font-weight: 700;
+                        vertical-alignment: center;
+                    }
+                    Rectangle {
+                        width: 30px;
+                        height: 30px;
+                        border-radius: 15px;
+                        background: #262b3d;
+                        Text {
+                            text: "×";
+                            color: #cfd6ff;
+                            font-size: 17px;
+                            horizontal-alignment: center;
+                            vertical-alignment: center;
+                        }
+                        TouchArea {
+                            clicked => { root.close-panel(); }
+                        }
+                    }
+                }
+                Rectangle {
+                    height: 1px;
+                    background: #39406b;
+                }
+                Text {
+                    text: root.panel-body;
+                    color: #d7dbeb;
+                    font-size: 13.5px;
+                    wrap: word-wrap;
+                    vertical-stretch: 1;
+                }
+                Text {
+                    text: "surface: ache MCP · mock transport (simulated devices)";
+                    color: #7d84a0;
+                    font-size: 10.5px;
+                }
+            }
+        }
+    }
+}
