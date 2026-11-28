@@ -1,221 +1,111 @@
-//! Lana desktop companion for ache — SPIKE (2026-11-28).
+//! Lana desktop companion for ache — the commissioned build (2026-11-28),
+//! continuing the spike of record (6d3e1fb).
 //!
 //! Interaction grammar (DESIGN.md): REST -> hover BLOOM -> ARMED ->
 //! click -> GESTURE (finger-gun) -> PANEL beside her. Hover alone never
-//! triggers a device action. Every live action is an MCP `tools/call`
-//! to the real ache server over stdio, so ache's decide() gate, master
-//! switch, ceiling clamp and synchronous stop apply unchanged — this
-//! crate links no ache code and can route around nothing.
+//! triggers a device action. Every action is an MCP `tools/call` to the
+//! real ache server over stdio (src/mcp.rs), so ache's decide() gate,
+//! master switch, ceiling clamp, watchdog and synchronous stop apply
+//! unchanged — this crate links no ache code and can route around nothing.
 //!
-//! Spike surface: ache's own mock transport (its default) — simulated
-//! devices, named in the panel footer and the status pill.
+//! Window layer (Owner ruling (c)): a wlr layer-shell surface when the
+//! compositor offers one (src/layer.rs) — always on top, clicks pass
+//! through everywhere except her figure, the bloom and the panel. Without
+//! Wayland/layer-shell (X11, the Xvfb evidence rig) it falls back to the
+//! spike's plain window and says so on stderr.
+
+mod layer;
+mod mcp;
+mod region;
 
 use std::cell::RefCell;
-use std::io::{BufRead, BufReader, Write};
 use std::path::PathBuf;
-use std::process::{Child, ChildStdin, Command, Stdio};
 use std::rc::Rc;
-use std::sync::mpsc::{channel, Receiver, Sender};
+use std::sync::mpsc::{Receiver, TryRecvError};
 use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
-use slint::ComponentHandle;
+use slint::{ComponentHandle, ModelRc, VecModel};
+
+use mcp::{McpHandle, Reply};
+use region::Rect;
 
 slint::include_modules!();
 
-const META: &str = "io.modelcontextprotocol/protocolVersion";
-const PROTOCOL_VERSION: &str = "2026-07-28";
+const WINDOW: (u32, u32) = (940, 720);
+/// Where the .slint view draws her (x, y, w, h) — the strip viewport.
+const FIGURE: Rect = (520, 40, 300, 600);
+const PANEL: Rect = (36, 96, 424, 500);
+/// Bounding box of the full bloom: centre (670, 250), radius 154, hex 78.
+const BLOOM_RING: Rect = (670 - 154 - 39, 250 - 154 - 39, 2 * (154 + 39), 2 * (154 + 39));
+const STRIP_CELL: (u32, u32) = (240, 480);
+const STRIP_COLS: u32 = 12;
+const IDLE_FRAMES: i32 = 96;
+const GUN_FRAMES: i32 = 48;
+const GUN_FIRE_FRAME: i32 = 21;
+const FRAME_MS: u128 = 42;
 
-// ---------------------------------------------------------------- MCP worker
-
-enum McpReq {
-    Call {
-        tool: String,
-        args: Value,
-        reply: Sender<Result<Value, String>>,
-    },
-}
-
-struct McpHandle {
-    tx: Sender<McpReq>,
-}
-
-impl McpHandle {
-    fn spawn(server: String) -> McpHandle {
-        let (tx, rx) = channel::<McpReq>();
-        std::thread::spawn(move || mcp_worker(server, rx));
-        McpHandle { tx }
-    }
-    fn call_async(&self, tool: &str, args: Value) -> Receiver<Result<Value, String>> {
-        let (rtx, rrx) = channel();
-        let _ = self.tx.send(McpReq::Call {
-            tool: tool.to_string(),
-            args,
-            reply: rtx,
-        });
-        rrx
-    }
-}
-
-fn meta() -> Value {
-    json!({ META: PROTOCOL_VERSION, "io.modelcontextprotocol/clientCapabilities": {} })
-}
-
-struct Conn {
-    child: Child,
-    stdin: ChildStdin,
-    lines: Receiver<String>,
-    next_id: u64,
-    discovered: bool,
-}
-
-impl Conn {
-    fn open(server: &str) -> Result<Conn, String> {
-        let mut child = Command::new(server)
-            .stdin(Stdio::piped())
-            .stdout(Stdio::piped())
-            .stderr(Stdio::null())
-            .spawn()
-            .map_err(|e| format!("cannot start ache server ({server}): {e}"))?;
-        let stdin = child.stdin.take().expect("piped stdin");
-        let stdout = child.stdout.take().expect("piped stdout");
-        let (ltx, lrx) = channel::<String>();
-        std::thread::spawn(move || {
-            let reader = BufReader::new(stdout);
-            for line in reader.lines() {
-                match line {
-                    Ok(l) => {
-                        if ltx.send(l).is_err() {
-                            break;
-                        }
-                    }
-                    Err(_) => break,
-                }
-            }
-        });
-        Ok(Conn {
-            child,
-            stdin,
-            lines: lrx,
-            next_id: 1,
-            discovered: false,
-        })
-    }
-
-    fn request(&mut self, method: &str, params: Value) -> Result<Value, String> {
-        if self.child.try_wait().ok().flatten().is_some() {
-            return Err("ache server process has exited".to_string());
-        }
-        let id = self.next_id;
-        self.next_id += 1;
-        let req = json!({"jsonrpc": "2.0", "id": id, "method": method, "params": params});
-        writeln!(self.stdin, "{req}").map_err(|e| format!("write to ache server failed: {e}"))?;
-        self.stdin
-            .flush()
-            .map_err(|e| format!("flush to ache server failed: {e}"))?;
-        let deadline = Instant::now() + Duration::from_secs(4);
-        loop {
-            let remain = deadline.saturating_duration_since(Instant::now());
-            if remain.is_zero() {
-                return Err(format!("ache server did not answer {method} within 4 s"));
-            }
-            let line = self
-                .lines
-                .recv_timeout(remain)
-                .map_err(|_| "ache server closed the connection".to_string())?;
-            let v: Value = match serde_json::from_str(&line) {
-                Ok(v) => v,
-                Err(_) => continue, // not JSON — not our response
-            };
-            if v.get("id").and_then(Value::as_u64) != Some(id) {
-                continue; // notification or someone else's response
-            }
-            if let Some(err) = v.get("error") {
-                return Err(format!("ache server error: {err}"));
-            }
-            return Ok(v.get("result").cloned().unwrap_or(Value::Null));
-        }
-    }
-
-    fn call_tool(&mut self, tool: &str, args: Value) -> Result<Value, String> {
-        if !self.discovered {
-            let mut p = json!({});
-            p["_meta"] = meta();
-            self.request("server/discover", p)?;
-            self.discovered = true;
-        }
-        let params = json!({"name": tool, "arguments": args, "_meta": meta()});
-        let result = self.request("tools/call", params)?;
-        // MCP tool result: content[0].text carries the tool's JSON payload.
-        let text = result
-            .pointer("/content/0/text")
-            .and_then(Value::as_str)
-            .ok_or_else(|| format!("unexpected ache response shape: {result}"))?;
-        Ok(serde_json::from_str(text).unwrap_or_else(|_| json!({"text": text})))
-    }
-}
-
-fn mcp_worker(server: String, rx: Receiver<McpReq>) {
-    let mut conn: Option<Conn> = None;
-    while let Ok(McpReq::Call { tool, args, reply }) = rx.recv() {
-        if conn.is_none() {
-            match Conn::open(&server) {
-                Ok(c) => conn = Some(c),
-                Err(e) => {
-                    let _ = reply.send(Err(e));
-                    continue;
-                }
-            }
-        }
-        let c = conn.as_mut().expect("conn");
-        let out = c.call_tool(&tool, args);
-        if out.is_err() {
-            conn = None; // drop a broken connection; next call retries fresh
-        }
-        let _ = reply.send(out);
-    }
-}
+const HEX_STATUS: i32 = 0;
+const HEX_DEVICES: i32 = 1;
+const HEX_PATTERNS: i32 = 2;
+const HEX_STOP: i32 = 3;
+const HEX_POWER: i32 = 4;
+const HEX_PAIRING: i32 = 5;
 
 // ---------------------------------------------------------------- formatting
+// Safety strings (ruling (e) fence) are plain and stay plain: STOP, master
+// state, ceiling, unreachable/refusal copy.
+
+fn master_word(armed: bool) -> &'static str {
+    if armed {
+        "ARMED"
+    } else {
+        "OFF (safe)"
+    }
+}
 
 fn fmt_status(v: &Value) -> String {
     let mut lines = Vec::new();
-    let get = |k: &str| v.get(k).cloned().unwrap_or(Value::Null);
-    lines.push(format!("Master switch: {}", if get("armed").as_bool() == Some(true) { "ARMED" } else { "OFF (safe)" }));
-    if let Some(c) = get("intensity_ceiling").as_u64() {
-        lines.push(format!("Intensity ceiling: {c}"));
+    let armed = v.get("armed").and_then(Value::as_bool) == Some(true);
+    lines.push(format!("Master switch: {}", master_word(armed)));
+    if let Some(c) = v.get("intensity_ceiling").and_then(Value::as_u64) {
+        lines.push(format!("Intensity ceiling: {c} (set in ache's config, enforced by ache)"));
     }
-    if let Some(t) = get("transport").as_str() {
+    if let Some(t) = v.get("transport").and_then(Value::as_str) {
         lines.push(format!("Transport: {t}"));
     }
-    if let Some(n) = get("note").as_str() {
+    if let Some(a) = v.get("output_active").and_then(Value::as_bool) {
+        lines.push(format!("Output active: {}", if a { "yes" } else { "no" }));
+    }
+    if let Some(w) = v.get("watchdog_secs").and_then(Value::as_u64) {
+        let trips = v.get("watchdog_trips").and_then(Value::as_u64).unwrap_or(0);
+        lines.push(format!("Watchdog: {w} s window, {trips} trip(s)"));
+    }
+    if let Some(e) = v.get("last_event").and_then(Value::as_str) {
+        lines.push(format!("Last event: {e}"));
+    }
+    if let Some(n) = v.get("note").and_then(Value::as_str) {
         lines.push(n.to_string());
     }
-    if let Some(p) = get("providers").as_array() {
+    if let Some(p) = v.get("providers").and_then(Value::as_object) {
         lines.push(format!("Providers: {}", p.len()));
-        for prov in p {
-            let name = prov.get("name").and_then(Value::as_str).unwrap_or("?");
-            let kind = prov.get("kind").and_then(Value::as_str).unwrap_or("");
-            lines.push(format!("  · {name} {kind}").trim_end().to_string());
+        for (name, probe) in p {
+            let state = probe.get("state").and_then(Value::as_str).unwrap_or("?");
+            lines.push(format!("  · {name}: {state}"));
         }
-    }
-    if lines.len() <= 1 {
-        lines.push(serde_json::to_string_pretty(v).unwrap_or_default());
     }
     lines.join("\n")
 }
 
 fn fmt_devices(v: &Value) -> String {
-    let devs = v.get("devices").and_then(Value::as_array);
-    match devs {
+    match v.get("devices").and_then(Value::as_array) {
         Some(list) => {
             let mut lines = vec![format!("{} device(s) known to ache:", list.len())];
             for d in list {
                 let name = d.get("name").and_then(Value::as_str).unwrap_or("unnamed");
                 let id = d.get("id").and_then(Value::as_str).unwrap_or("?");
-                let kind = d.get("type").and_then(Value::as_str)
-                    .or_else(|| d.get("kind").and_then(Value::as_str)).unwrap_or("");
-                lines.push(format!("· {name}  [{kind}]  {id}"));
+                let provider = d.get("provider").and_then(Value::as_str).unwrap_or("");
+                lines.push(format!("· {name}  [{provider}]  {id}"));
             }
             lines.join("\n")
         }
@@ -224,51 +114,121 @@ fn fmt_devices(v: &Value) -> String {
 }
 
 fn fmt_stop(v: &Value) -> String {
-    let sent = v.get("stop_sent").and_then(Value::as_bool);
-    let mut lines = vec![match sent {
-        Some(true) => "STOP accepted by ache — stop sent to every connected output.".to_string(),
-        Some(false) => "STOP recorded by ache (nothing was running).".to_string(),
+    let mut lines = vec![match v.get("stop_sent").and_then(Value::as_bool) {
+        Some(true) => "STOP accepted by ache. Stop sent to every connected output.".to_string(),
+        Some(false) => "STOP accepted by ache. Nothing had a target to stop.".to_string(),
         None => "STOP call returned.".to_string(),
     }];
-    lines.push(String::new());
-    lines.push("This went through ache's synchronous stop path — the same one the MCP server enforces for every client. On the mock transport it halts the simulated devices; on real hardware it is the emergency stop.".to_string());
+    if v.get("armed").and_then(Value::as_bool) == Some(false) {
+        lines.push("Master switch: OFF (safe). Output needs a fresh arm from the Status panel.".into());
+    }
     lines.join("\n")
 }
 
 // ---------------------------------------------------------------- UI state
 
+/// Which call a reply belongs to, so a stale reply never overwrites a
+/// newer panel.
+#[derive(Clone, Copy, PartialEq, Debug)]
+enum Call {
+    Probe,
+    Status,
+    Devices,
+    Stop,
+    Arm,
+    Disarm,
+}
+
+struct Pending {
+    gen: u64,
+    call: Call,
+    rx: Receiver<Reply>,
+}
+
 #[derive(Clone, Copy, PartialEq)]
 enum Mode {
     Idle,
-    Gesture { hex: i32, started: Instant, panel_fired: bool },
+    Gesture {
+        hex: i32,
+        started: Instant,
+        panel_fired: bool,
+    },
 }
 
 struct Ui {
-    hover: bool,
+    figure_hover: bool,
+    hex_hover: [bool; 6],
     hover_since: Option<Instant>,
     left_at: Option<Instant>,
     bloomed: bool,
     mode: Mode,
     panel_open: bool,
-    pending: Option<(i32, Receiver<Result<Value, String>>)>,
+    panel_hex: i32,
+    gen: u64,
+    pending: Vec<Pending>,
     idle_frame: i32,
+    frame: i32,
     last_frame_at: Instant,
+    // what the server last told us — never guessed
+    transport: Option<String>,
+    armed: Option<bool>,
+    reachable: Option<bool>,
 }
 
 impl Ui {
     fn new() -> Ui {
         Ui {
-            hover: false,
+            figure_hover: false,
+            hex_hover: [false; 6],
             hover_since: None,
             left_at: None,
             bloomed: false,
             mode: Mode::Idle,
             panel_open: false,
-            pending: None,
+            panel_hex: -1,
+            gen: 0,
+            pending: Vec::new(),
             idle_frame: 0,
+            frame: 0,
             last_frame_at: Instant::now(),
+            transport: None,
+            armed: None,
+            reachable: None,
         }
     }
+
+    fn present(&self) -> bool {
+        self.figure_hover || self.hex_hover.iter().any(|h| *h)
+    }
+
+    fn footer(&self) -> String {
+        if self.reachable == Some(false) {
+            return "no live surface — ache is not answering".into();
+        }
+        match self.transport.as_deref() {
+            Some("mock") => "surface: ache MCP · transport: mock (simulated devices)".into(),
+            Some(t) => format!("surface: ache MCP · transport: {t} (real device path)"),
+            None => "surface: ache MCP · transport not reported yet".into(),
+        }
+    }
+
+    fn status_line(&self) -> String {
+        if self.reachable == Some(false) {
+            return "ache unreachable".into();
+        }
+        let t = self.transport.as_deref().unwrap_or("…");
+        match self.armed {
+            Some(a) => format!("ache · {t} · master {}", if a { "ARMED" } else { "OFF" }),
+            None => format!("ache · {t}"),
+        }
+    }
+}
+
+struct Strips {
+    idle: slint::Image,
+    gun: slint::Image,
+    idle_mask: Vec<Vec<Rect>>,
+    gun_mask: Vec<Vec<Rect>>,
 }
 
 fn assets_dir() -> PathBuf {
@@ -286,166 +246,279 @@ fn server_path() -> String {
     format!("{home}/.GH/NTRanch/ache/mcp/target/debug/ache")
 }
 
-fn load_strip(ui: &AppWindow, name: &str, rows: i32) {
+fn load_strip(name: &str, frames: u32) -> (slint::Image, Vec<Vec<Rect>>) {
     let path = assets_dir().join(name);
-    match slint::Image::load_from_path(&path) {
-        Ok(img) => {
-            ui.set_strip(img);
-            ui.set_strip_rows(rows);
-        }
-        Err(e) => eprintln!("strip load failed {path:?}: {e}"),
+    let img = slint::Image::load_from_path(&path).unwrap_or_else(|e| {
+        eprintln!("strip load failed {path:?}: {e}");
+        slint::Image::default()
+    });
+    // Her alpha drives the input region; without pixels, the whole figure
+    // rectangle is live (never less than her).
+    let mask = match img.to_rgba8() {
+        Some(px) => region::strip_spans(
+            px.as_bytes(),
+            px.width(),
+            STRIP_CELL,
+            STRIP_COLS,
+            frames,
+            FIGURE,
+        ),
+        None => vec![vec![FIGURE]; frames as usize],
+    };
+    (img, mask)
+}
+
+fn set_panel(ui: &AppWindow, title: &str, body: &str, kind: i32, actions: &[(&str, bool)]) {
+    ui.set_panel_title(title.into());
+    ui.set_panel_body(body.into());
+    ui.set_panel_kind(kind);
+    let model: Vec<PanelAction> = actions
+        .iter()
+        .map(|(label, danger)| PanelAction {
+            label: (*label).into(),
+            danger: *danger,
+        })
+        .collect();
+    ui.set_panel_actions(ModelRc::new(VecModel::from(model)));
+}
+
+fn master_actions(armed: Option<bool>) -> Vec<(&'static str, bool)> {
+    match armed {
+        Some(true) => vec![("Disarm", false)],
+        Some(false) => vec![("Arm master", false)],
+        None => vec![],
     }
 }
 
-fn open_panel(ui: &AppWindow, st: &mut Ui, hex: i32, mcp: &McpHandle) {
-    st.panel_open = true;
+fn open_panel(ui: &AppWindow, s: &mut Ui, hex: i32, mcp: &McpHandle) {
+    s.panel_open = true;
+    s.panel_hex = hex;
+    s.gen += 1;
     ui.set_panel_open(true);
+    let gen = s.gen;
     match hex {
-        0 => {
-            ui.set_panel_title("Device status".into());
-            ui.set_panel_kind(0);
-            ui.set_panel_body("Asking ache…".into());
-            st.pending = Some((0, mcp.call_async("lovense_status", json!({}))));
+        HEX_STATUS => {
+            set_panel(ui, "Device status", "Asking ache…", 0, &[]);
+            s.pending.push(Pending { gen, call: Call::Status, rx: mcp.call("lovense_status", json!({})) });
         }
-        1 => {
-            ui.set_panel_title("Devices".into());
-            ui.set_panel_kind(0);
-            ui.set_panel_body("Asking ache…".into());
-            st.pending = Some((1, mcp.call_async("ache_devices", json!({}))));
+        HEX_DEVICES => {
+            set_panel(ui, "Devices", "Asking ache…", 0, &[]);
+            s.pending.push(Pending { gen, call: Call::Devices, rx: mcp.call("ache_devices", json!({})) });
         }
-        3 => {
-            ui.set_panel_title("STOP — all output halted".into());
-            ui.set_panel_kind(1);
-            ui.set_panel_body("Sending STOP through ache…".into());
-            st.pending = Some((3, mcp.call_async("lovense_stop", json!({}))));
-        }
-        2 => {
-            ui.set_panel_title("Patterns".into());
-            ui.set_panel_kind(0);
-            ui.set_panel_body("Mapped to ache tools lovense_pattern / lovense_preset.\n\nNot wired in this spike — no call was made. When wired, choosing a pattern here sends the call through ache's decide() gate, master switch and ceiling exactly like the live Status, Devices and STOP hexagons.".into());
-        }
-        4 => {
-            ui.set_panel_title("Power (intensity)".into());
-            ui.set_panel_kind(0);
-            ui.set_panel_body("Mapped to ache tool lovense_function.\n\nNot wired in this spike — no call was made. Intensity is the safety-critical surface: every change must route through ache's decide() gate and ceiling clamp, so it is deliberately not a one-tap hover action until that path is reviewed.".into());
-        }
-        5 => {
-            ui.set_panel_title("Pairing".into());
-            ui.set_panel_kind(0);
-            ui.set_panel_body("Mapped to ache tool ache_pairing.\n\nNot wired in this spike — no call was made. Pairing changes the trusted-device set, so in the product it gets a deliberate flow of its own, not a one-tap hover action.".into());
-        }
+        HEX_PATTERNS => set_panel(ui, "Patterns", "Mapped to ache tools lovense_pattern / lovense_preset.\n\nNot wired yet — no call was made.", 0, &[]),
+        HEX_POWER => set_panel(ui, "Power (intensity)", "Mapped to ache tool lovense_function.\n\nNot wired yet — no call was made.", 0, &[]),
+        HEX_PAIRING => set_panel(ui, "Pairing", "Mapped to ache tool ache_pairing.\n\nNot wired yet — no call was made.", 0, &[]),
         _ => {}
     }
+    ui.set_footer(s.footer().into());
 }
 
-fn apply_result(ui: &AppWindow, hex: i32, out: Result<Value, String>) {
-    match out {
-        Ok(v) => {
-            ui.set_panel_kind(if hex == 3 { 1 } else { 0 });
-            ui.set_panel_body(
-                match hex {
-                    0 => fmt_status(&v),
-                    1 => fmt_devices(&v),
-                    3 => fmt_stop(&v),
-                    _ => serde_json::to_string_pretty(&v).unwrap_or_default(),
-                }
-                .into(),
-            );
-            if hex == 0 {
-                let armed = v.get("armed").and_then(Value::as_bool) == Some(true);
-                ui.set_status_line(
-                    format!(
-                        "ache · mock transport · master {}",
-                        if armed { "ARMED" } else { "OFF" }
-                    )
-                    .into(),
-                );
+/// STOP preempts: the call goes out on the click, before any gesture or
+/// panel animation, and supersedes every call queued before it.
+fn stop_now(ui: &AppWindow, s: &mut Ui, mcp: &McpHandle) {
+    let rx = mcp.stop();
+    s.gen += 1;
+    s.pending.retain(|p| p.call == Call::Probe);
+    s.pending.push(Pending { gen: s.gen, call: Call::Stop, rx });
+    s.panel_open = true;
+    s.panel_hex = HEX_STOP;
+    ui.set_panel_open(true);
+    set_panel(ui, "STOP", "Sending STOP through ache…", 1, &[]);
+    ui.set_footer(s.footer().into());
+}
+
+fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpHandle) {
+    // Server facts update the pill and footer whatever panel is showing.
+    match &reply {
+        Reply::Data(v) => {
+            s.reachable = Some(true);
+            if let Some(t) = v.get("transport").and_then(Value::as_str) {
+                s.transport = Some(t.to_string());
+            }
+            if let Some(a) = v.get("armed").and_then(Value::as_bool) {
+                s.armed = Some(a);
             }
         }
+        Reply::Refused { .. } => s.reachable = Some(true),
+        Reply::Unreachable(_) => {
+            s.reachable = Some(false);
+            s.armed = None; // unknown, not "off": we cannot see the server
+        }
+        Reply::CancelledByStop => {}
+    }
+    ui.set_status_line(s.status_line().into());
+    ui.set_footer(s.footer().into());
+
+    if p.call == Call::Probe || p.gen != s.gen || !s.panel_open {
+        return;
+    }
+    match reply {
+        Reply::Unreachable(e) => set_panel(
+            ui,
+            "ache unreachable",
+            &format!("{e}\n\nNo data is shown — the companion never fabricates device state. Start the ache MCP server and choose the hexagon again."),
+            2,
+            &[],
+        ),
+        Reply::CancelledByStop => set_panel(
+            ui,
+            "Cancelled",
+            "STOP was pressed before this was sent. Nothing from it went to ache.",
+            0,
+            &[],
+        ),
+        Reply::Refused { code, message } => {
+            let title = ui.get_panel_title();
+            let actions = if p.call == Call::Arm || p.call == Call::Disarm { master_actions(s.armed) } else { vec![] };
+            set_panel(ui, &title, &format!("ache refused: {code}\n{message}"), 0, &actions);
+        }
+        Reply::Data(v) => match p.call {
+            Call::Status => set_panel(ui, "Device status", &fmt_status(&v), 0, &master_actions(s.armed)),
+            Call::Devices => set_panel(ui, "Devices", &fmt_devices(&v), 0, &[]),
+            Call::Stop => set_panel(ui, "STOP", &fmt_stop(&v), 1, &[]),
+            Call::Arm | Call::Disarm => {
+                // Show the server's whole state after the act, not our belief.
+                set_panel(ui, "Device status", "Asking ache…", 0, &[]);
+                s.pending.push(Pending { gen: s.gen, call: Call::Status, rx: mcp.call("lovense_status", json!({})) });
+            }
+            Call::Probe => {}
+        },
+    }
+}
+
+fn panel_action(ui: &AppWindow, s: &mut Ui, index: i32, mcp: &McpHandle) {
+    if !s.panel_open {
+        return;
+    }
+    if s.panel_hex == HEX_STATUS && index == 0 {
+        // The master switch lives here and only here (ruling (a)).
+        let (call, tool) = match s.armed {
+            Some(false) => (Call::Arm, "lovense_arm"),
+            Some(true) => (Call::Disarm, "lovense_disarm"),
+            None => return,
+        };
+        s.gen += 1;
+        set_panel(ui, "Device status", if call == Call::Arm { "Arming…" } else { "Disarming…" }, 0, &[]);
+        s.pending.push(Pending { gen: s.gen, call, rx: mcp.call(tool, json!({})) });
+    }
+}
+
+fn dismiss(ui: &AppWindow, s: &mut Ui, strips: &Strips) {
+    s.bloomed = false;
+    s.panel_open = false;
+    s.panel_hex = -1;
+    s.mode = Mode::Idle;
+    ui.set_bloom(0.0);
+    ui.set_panel_open(false);
+    ui.set_strip(strips.idle.clone());
+    ui.set_strip_rows(8);
+}
+
+fn select_window_layer(shared: &Rc<layer::Shared>) -> bool {
+    // Only an explicit Wayland session gets a layer surface; never guess a
+    // socket (that could land her on a desktop nobody asked for).
+    if std::env::var_os("WAYLAND_DISPLAY").is_none() {
+        eprintln!("window layer: plain window (no WAYLAND_DISPLAY) — no always-on-top, no click-through");
+        return false;
+    }
+    match layer::LayerPlatform::new(WINDOW, shared.clone()) {
+        Ok(platform) => match slint::platform::set_platform(Box::new(platform)) {
+            Ok(()) => {
+                eprintln!("window layer: layer-shell (Top, bottom-right, input region = her + bloom + panel)");
+                true
+            }
+            Err(e) => {
+                eprintln!("window layer: plain window — set_platform failed: {e}");
+                false
+            }
+        },
         Err(e) => {
-            ui.set_panel_kind(2);
-            ui.set_panel_title("ache unreachable".into());
-            ui.set_panel_body(
-                format!("{e}\n\nNo data is shown — the companion never fabricates device state. Start the ache MCP server and choose the hexagon again.")
-                    .into(),
-            );
+            eprintln!("window layer: plain window — layer-shell unavailable: {e}");
+            false
         }
     }
 }
 
 fn main() {
+    let shared = Rc::new(layer::Shared::default());
+    let layer_mode = select_window_layer(&shared);
+
     let ui = AppWindow::new().expect("AppWindow");
-    let mcp = McpHandle::spawn(server_path());
+    let mcp = Rc::new(McpHandle::spawn(server_path()));
     let st = Rc::new(RefCell::new(Ui::new()));
 
-    load_strip(&ui, "idle_strip.png", 8);
-    ui.set_status_line("hover Lana for the menu".into());
+    let (idle, idle_mask) = load_strip("idle_strip.png", IDLE_FRAMES as u32);
+    let (gun, gun_mask) = load_strip("gun_strip.png", GUN_FRAMES as u32);
+    let strips = Rc::new(Strips { idle, gun, idle_mask, gun_mask });
+    ui.set_strip(strips.idle.clone());
+    ui.set_strip_rows(8);
+
+    // Learn transport and master state from the server itself (read-only).
+    {
+        let mut s = st.borrow_mut();
+        s.pending.push(Pending { gen: 0, call: Call::Probe, rx: mcp.call("lovense_status", json!({})) });
+        ui.set_status_line("hover Lana for the menu".into());
+        ui.set_footer(s.footer().into());
+    }
 
     // ---- callbacks ----
     {
         let st = st.clone();
         ui.on_figure_enter(move || {
             let mut s = st.borrow_mut();
-            s.hover = true;
-            if s.hover_since.is_none() {
-                s.hover_since = Some(Instant::now());
-            }
-            s.left_at = None;
+            s.figure_hover = true;
         });
     }
     {
         let st = st.clone();
         ui.on_figure_exit(move || {
-            let mut s = st.borrow_mut();
-            s.hover = false;
-            s.hover_since = None;
-            s.left_at = Some(Instant::now());
+            st.borrow_mut().figure_hover = false;
         });
     }
     {
+        let st = st.clone();
+        ui.on_hex_hover(move |hex, on| {
+            if let Some(h) = st.borrow_mut().hex_hover.get_mut(hex as usize) {
+                *h = on;
+            }
+        });
+    }
+    for cb in 0..3 {
         let weak = ui.as_weak();
         let st = st.clone();
-        ui.on_figure_clicked(move || {
+        let strips = strips.clone();
+        let f = move || {
             let ui = weak.unwrap();
             let mut s = st.borrow_mut();
-            s.bloomed = false;
-            s.panel_open = false;
-            s.mode = Mode::Idle;
-            s.pending = None;
-            ui.set_bloom(0.0);
-            ui.set_panel_open(false);
-            load_strip(&ui, "idle_strip.png", 8);
-        });
+            if cb == 2 {
+                // ✕ closes the panel only
+                s.panel_open = false;
+                s.panel_hex = -1;
+                ui.set_panel_open(false);
+            } else {
+                dismiss(&ui, &mut s, &strips);
+            }
+        };
+        match cb {
+            0 => ui.on_figure_clicked(f),
+            1 => ui.on_dismiss_clicked(f),
+            _ => ui.on_close_panel(f),
+        }
     }
     {
         let weak = ui.as_weak();
         let st = st.clone();
-        ui.on_dismiss_clicked(move || {
+        let mcp = mcp.clone();
+        ui.on_panel_action(move |i| {
             let ui = weak.unwrap();
-            let mut s = st.borrow_mut();
-            s.bloomed = false;
-            s.panel_open = false;
-            s.mode = Mode::Idle;
-            s.pending = None;
-            ui.set_bloom(0.0);
-            ui.set_panel_open(false);
-            load_strip(&ui, "idle_strip.png", 8);
+            panel_action(&ui, &mut st.borrow_mut(), i, &mcp);
         });
     }
     {
         let weak = ui.as_weak();
         let st = st.clone();
-        ui.on_close_panel(move || {
-            let ui = weak.unwrap();
-            let mut s = st.borrow_mut();
-            s.panel_open = false;
-            s.pending = None;
-            ui.set_panel_open(false);
-        });
-    }
-    {
-        let weak = ui.as_weak();
-        let st = st.clone();
+        let mcp = mcp.clone();
+        let strips = strips.clone();
         ui.on_hex_clicked(move |hex| {
             let ui = weak.unwrap();
             let mut s = st.borrow_mut();
@@ -454,86 +527,184 @@ fn main() {
             }
             s.bloomed = false;
             ui.set_bloom(0.0);
-            s.mode = Mode::Gesture {
-                hex,
-                started: Instant::now(),
-                panel_fired: false,
-            };
-            load_strip(&ui, "gun_strip.png", 4);
+            if hex == HEX_STOP {
+                stop_now(&ui, &mut s, &mcp);
+            }
+            s.mode = Mode::Gesture { hex, started: Instant::now(), panel_fired: hex == HEX_STOP };
+            ui.set_strip(strips.gun.clone());
+            ui.set_strip_rows(4);
             ui.set_frame(0);
         });
     }
 
-    // ---- 33 ms tick: dwell/grace timers, strip playback, pending results ----
+    // ---- 33 ms tick: dwell/grace timers, strip playback, replies, input region ----
     let weak = ui.as_weak();
     let timer = slint::Timer::default();
     timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
-        let ui = match weak.upgrade() {
-            Some(u) => u,
-            None => return,
-        };
+        let Some(ui) = weak.upgrade() else { return };
         let mut s = st.borrow_mut();
         let now = Instant::now();
 
-        // bloom after 120 ms dwell; collapse after 600 ms grace off-figure
-        if s.hover && !s.bloomed && s.mode == Mode::Idle && !s.panel_open {
-            if let Some(since) = s.hover_since {
-                if now.duration_since(since) > Duration::from_millis(120) {
-                    s.bloomed = true;
-                    ui.set_bloom(1.0);
-                }
+        // presence: bloom after 120 ms dwell; collapse after 600 ms grace.
+        // The bloom may open over a panel: STOP stays one hover away in
+        // every state except mid-gesture.
+        let present = s.present();
+        if present {
+            s.left_at = None;
+            if s.hover_since.is_none() {
+                s.hover_since = Some(now);
+            }
+        } else {
+            s.hover_since = None;
+            if s.left_at.is_none() {
+                s.left_at = Some(now);
             }
         }
-        if !s.hover && s.bloomed {
-            if let Some(left) = s.left_at {
-                if now.duration_since(left) > Duration::from_millis(600) {
-                    s.bloomed = false;
-                    ui.set_bloom(0.0);
-                }
-            }
+        if present
+            && !s.bloomed
+            && s.mode == Mode::Idle
+            && s.hover_since.is_some_and(|t| now.duration_since(t) > Duration::from_millis(120))
+        {
+            s.bloomed = true;
+            ui.set_bloom(1.0);
+        }
+        if !present && s.bloomed && s.left_at.is_some_and(|t| now.duration_since(t) > Duration::from_millis(600)) {
+            s.bloomed = false;
+            ui.set_bloom(0.0);
+        }
+
+        // clicked elsewhere (layer-shell: keyboard focus moved away)
+        if shared.focus_lost.replace(false) && (s.panel_open || s.bloomed) {
+            dismiss(&ui, &mut s, &strips);
         }
 
         // strip playback
         match s.mode {
             Mode::Idle => {
-                if now.duration_since(s.last_frame_at) >= Duration::from_millis(42) {
+                if now.duration_since(s.last_frame_at).as_millis() >= FRAME_MS {
                     s.last_frame_at = now;
-                    s.idle_frame = (s.idle_frame + 1) % 96;
-                    ui.set_frame(s.idle_frame);
+                    s.idle_frame = (s.idle_frame + 1) % IDLE_FRAMES;
+                    s.frame = s.idle_frame;
+                    ui.set_frame(s.frame);
                 }
             }
             Mode::Gesture { hex, started, panel_fired } => {
                 let el = now.duration_since(started).as_millis();
-                let f = ((el / 42) as i32).min(47);
-                ui.set_frame(f);
-                if f >= 21 && !panel_fired {
+                s.frame = ((el / FRAME_MS) as i32).min(GUN_FRAMES - 1);
+                ui.set_frame(s.frame);
+                if s.frame >= GUN_FIRE_FRAME && !panel_fired {
                     s.mode = Mode::Gesture { hex, started, panel_fired: true };
                     open_panel(&ui, &mut s, hex, &mcp);
                 }
-                if el > 48 * 42 + 250 {
+                if el > GUN_FRAMES as u128 * FRAME_MS + 250 {
                     s.mode = Mode::Idle;
-                    load_strip(&ui, "idle_strip.png", 8);
+                    ui.set_strip(strips.idle.clone());
+                    ui.set_strip_rows(8);
                 }
             }
         }
 
-        // pending MCP result
-        if let Some((hex, rx)) = &s.pending {
-            match rx.try_recv() {
-                Ok(out) => {
-                    let hex = *hex;
-                    s.pending = None;
-                    apply_result(&ui, hex, out);
+        // replies
+        let mut i = 0;
+        while i < s.pending.len() {
+            let got = match s.pending[i].rx.try_recv() {
+                Ok(r) => Some(r),
+                Err(TryRecvError::Empty) => None,
+                Err(TryRecvError::Disconnected) => Some(Reply::Unreachable("ache worker stopped".into())),
+            };
+            match got {
+                Some(reply) => {
+                    let p = s.pending.remove(i);
+                    apply_reply(&ui, &mut s, &p, reply, &mcp);
                 }
-                Err(std::sync::mpsc::TryRecvError::Empty) => {}
-                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
-                    let hex = *hex;
-                    s.pending = None;
-                    apply_result(&ui, hex, Err("ache worker stopped".to_string()));
-                }
+                None => i += 1,
             }
+        }
+
+        // input region: her current frame's alpha + bloom + panel
+        if layer_mode {
+            let gesture = matches!(s.mode, Mode::Gesture { .. });
+            let mask = if gesture { &strips.gun_mask } else { &strips.idle_mask };
+            let mut rects = mask.get(s.frame as usize).cloned().unwrap_or_else(|| vec![FIGURE]);
+            if s.bloomed {
+                rects.push(BLOOM_RING);
+            }
+            if s.panel_open {
+                rects.push(PANEL);
+            }
+            shared.set_input(rects);
         }
     });
 
     ui.run().expect("run");
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn footer_names_the_transport_the_server_reported() {
+        let mut s = Ui::new();
+        s.reachable = Some(true);
+        s.transport = Some("mock".into());
+        assert!(s.footer().contains("transport: mock (simulated devices)"));
+        s.transport = Some("real".into());
+        assert!(s.footer().contains("transport: real"));
+        assert!(!s.footer().contains("simulated"));
+    }
+
+    #[test]
+    fn footer_never_describes_a_live_surface_when_none_is_live() {
+        // the spike nit: static footer showed "ache MCP · mock" while unreachable
+        let mut s = Ui::new();
+        s.transport = Some("mock".into()); // stale knowledge from earlier
+        s.reachable = Some(false);
+        assert!(!s.footer().contains("surface: ache MCP"));
+        assert!(!s.footer().contains("mock"));
+        assert_eq!(s.status_line(), "ache unreachable");
+    }
+
+    #[test]
+    fn unknown_master_state_is_never_shown_as_off() {
+        let mut s = Ui::new();
+        s.reachable = Some(true);
+        s.transport = Some("mock".into());
+        assert!(!s.status_line().contains("OFF"), "no reply yet: unknown, not off");
+        assert!(master_actions(None).is_empty(), "no arm button without a known state");
+        s.armed = Some(false);
+        assert!(s.status_line().ends_with("master OFF"));
+        assert_eq!(master_actions(Some(false))[0].0, "Arm master");
+        assert_eq!(master_actions(Some(true))[0].0, "Disarm");
+    }
+
+    #[test]
+    fn presence_counts_hexes_as_with_her() {
+        let mut s = Ui::new();
+        assert!(!s.present());
+        s.hex_hover[4] = true;
+        assert!(s.present(), "pointer on a hex is still with her");
+        s.hex_hover[4] = false;
+        s.figure_hover = true;
+        assert!(s.present());
+    }
+
+    #[test]
+    fn bloom_ring_covers_every_hex_at_full_bloom() {
+        let dirs = [(0.0, -1.0), (0.866, -0.5), (0.866, 0.5), (0.0, 1.0), (-0.866, 0.5), (-0.866, -0.5)];
+        let (rx, ry, rw, rh) = BLOOM_RING;
+        for (dx, dy) in dirs {
+            let cx = 670.0 + dx * 154.0;
+            let cy = 250.0 + dy * 154.0;
+            assert!(cx - 39.0 >= rx as f64 && cx + 39.0 <= (rx + rw) as f64);
+            assert!(cy - 39.0 >= ry as f64 && cy + 39.0 <= (ry + rh) as f64);
+        }
+    }
+
+    #[test]
+    fn stop_copy_is_plain() {
+        let t = fmt_stop(&json!({"stop_sent": true, "armed": false}));
+        assert!(t.starts_with("STOP accepted by ache."));
+        assert!(t.contains("Master switch: OFF (safe)"));
+    }
 }

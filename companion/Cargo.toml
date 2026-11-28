@@ -3,14 +3,19 @@ name = "ache-companion"
 version = "0.1.0"
 edition = "2021"
 
-# SPIKE (2026-11-28): Lana desktop companion for ache. Standalone crate —
-# deliberately NOT a member of the ache workspace: it consumes ache only
-# through its MCP server (stdio), never by linking the crate, so the
-# companion can never route around ache's decide() safety gate.
+# Lana desktop companion for ache (spike 2026-11-28, build 2026-11-28).
+# Standalone crate — deliberately NOT a member of the ache workspace: it
+# consumes ache only through its MCP server (stdio), never by linking the
+# crate, so the companion can never route around ache's decide() safety gate.
+# The Wayland crates below are windowing only (layer-shell surface); none of
+# them is a device path.
 
 [dependencies]
 slint = "=1.19.1"
 serde_json = "1"
+smithay-client-toolkit = { version = "=0.20.0", default-features = false }
+wayland-client = "0.31"
+libc = "0.2"
 
 [build-dependencies]
 slint-build = "=1.19.1"

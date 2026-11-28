@@ -1,13 +1,19 @@
-// Lana desktop companion — SPIKE UI (2026-11-28).
+// Lana desktop companion for ache (build, 2026-11-28).
 // Grammar: REST (idle strip) -> hover BLOOM (six hexagons unfold) ->
 // ARMED -> click -> GESTURE (finger-gun strip) -> PANEL pops beside her.
 // All state lives in Rust (src/main.rs); this file is a pure view.
+
+export struct PanelAction {
+    label: string,
+    danger: bool,
+}
 
 component HexButton inherits Rectangle {
     in property <string> label;
     in property <brush> fill-color;
     in property <float> b;            // bloom 0..1 (animated by caller binding)
     callback chosen;
+    callback hover(bool);
     width: (34 + 44 * root.b) * 1px;
     height: (34 + 44 * root.b) * 1px;
     opacity: root.b;
@@ -32,7 +38,31 @@ component HexButton inherits Rectangle {
         vertical-alignment: center;
     }
     TouchArea {
+        changed has-hover => { root.hover(self.has-hover); }
         clicked => { root.chosen(); }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger;
+    callback clicked;
+    height: 34px;
+    min-width: 96px;
+    border-radius: 8px;
+    background: root.danger ? #a1232a : (ta.has-hover ? #39406b : #262b3d);
+    border-width: 1px;
+    border-color: root.danger ? #e0646b : #4a5288;
+    Text {
+        text: root.label;
+        color: #f2f3fa;
+        font-size: 13px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
     }
 }
 
@@ -41,7 +71,7 @@ export component AppWindow inherits Window {
     height: 720px;
     no-frame: true;
     background: transparent;
-    title: "ache companion — Lana (spike)";
+    title: "ache companion — Lana";
 
     // ---- view state driven from Rust ----
     in property <image> strip;
@@ -52,14 +82,18 @@ export component AppWindow inherits Window {
     in property <string> panel-title: "";
     in property <string> panel-body: "";
     in property <int> panel-kind: 0;       // 0 normal, 1 stop, 2 error
-    in property <string> status-line: "ache companion — spike";
+    in property <[PanelAction]> panel-actions: [];
+    in property <string> footer: "";
+    in property <string> status-line: "";
 
     callback hex-clicked(int);
+    callback hex-hover(int, bool);
     callback figure-enter;
     callback figure-exit;
     callback figure-clicked;
     callback dismiss-clicked;
     callback close-panel;
+    callback panel-action(int);
 
     forward-focus: fs;
     init => { fs.focus(); }
@@ -140,6 +174,7 @@ export component AppWindow inherits Window {
             label: "Status";
             fill-color: #3b4a8f;
             chosen => { root.hex-clicked(0); }
+            hover(h) => { root.hex-hover(0, h); }
         }
         hex1 := HexButton {
             property <float> bb: root.bloom;
@@ -150,6 +185,7 @@ export component AppWindow inherits Window {
             label: "Devices";
             fill-color: #3b4a8f;
             chosen => { root.hex-clicked(1); }
+            hover(h) => { root.hex-hover(1, h); }
         }
         hex2 := HexButton {
             property <float> bb: root.bloom;
@@ -160,6 +196,7 @@ export component AppWindow inherits Window {
             label: "Patterns";
             fill-color: #5a3b8f;
             chosen => { root.hex-clicked(2); }
+            hover(h) => { root.hex-hover(2, h); }
         }
         hex3 := HexButton {
             property <float> bb: root.bloom;
@@ -170,6 +207,7 @@ export component AppWindow inherits Window {
             label: "STOP";
             fill-color: #a1232a;
             chosen => { root.hex-clicked(3); }
+            hover(h) => { root.hex-hover(3, h); }
         }
         hex4 := HexButton {
             property <float> bb: root.bloom;
@@ -180,6 +218,7 @@ export component AppWindow inherits Window {
             label: "Power";
             fill-color: #5a3b8f;
             chosen => { root.hex-clicked(4); }
+            hover(h) => { root.hex-hover(4, h); }
         }
         hex5 := HexButton {
             property <float> bb: root.bloom;
@@ -190,6 +229,7 @@ export component AppWindow inherits Window {
             label: "Pairing";
             fill-color: #2e6f6a;
             chosen => { root.hex-clicked(5); }
+            hover(h) => { root.hex-hover(5, h); }
         }
 
         // ---- panel: pops beside her (left), at her aim side ----
@@ -206,6 +246,8 @@ export component AppWindow inherits Window {
             background: #171a24f2;
             border-width: 1px;
             border-color: root.panel-kind == 1 ? #a1232a : (root.panel-kind == 2 ? #b98a2e : #39406b);
+            // swallow clicks on the panel body so they never reach click-away
+            TouchArea { }
             VerticalLayout {
                 padding: 18px;
                 spacing: 10px;
@@ -245,10 +287,19 @@ export component AppWindow inherits Window {
                     wrap: word-wrap;
                     vertical-stretch: 1;
                 }
+                if root.panel-actions.length > 0: HorizontalLayout {
+                    spacing: 8px;
+                    for a[i] in root.panel-actions: ActionButton {
+                        label: a.label;
+                        danger: a.danger;
+                        clicked => { root.panel-action(i); }
+                    }
+                }
                 Text {
-                    text: "surface: ache MCP · mock transport (simulated devices)";
+                    text: root.footer;
                     color: #7d84a0;
                     font-size: 10.5px;
+                    wrap: word-wrap;
                 }
             }
         }
