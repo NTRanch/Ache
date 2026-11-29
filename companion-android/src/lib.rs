@@ -34,3 +34,15 @@ pub fn connector(config_toml: Option<String>) -> Connector {
         })
     })
 }
+
+pub mod app;
+
+slint::include_modules!();
+
+/// Android entry point (activity-06 glue): Slint's android module
+/// owns the activity lifecycle; the app itself is `app::run_android`.
+#[cfg(target_os = "android")]
+#[unsafe(no_mangle)]
+fn android_main(app: slint::android::AndroidApp) {
+    app::run_android(app);
+}

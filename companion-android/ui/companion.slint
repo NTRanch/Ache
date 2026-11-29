@@ -1,0 +1,326 @@
+// Lana Android companion for ache (standalone build, 2026-11-28).
+// Forked from the desktop companion's ui/companion.slint (6893129) with
+// the Android translations the brief rules: a normal fullscreen
+// activity (no layer-shell, no transparency, no hover grammar) — tap
+// her to bloom, tap a hexagon, she fires the finger-gun, the panel
+// opens as a bottom sheet. Touch tracking replaces pointer hover for
+// ruling (b): while touching, her look follows the touch x; on
+// release the glue eases her back to idle.
+// All state lives in Rust; this file is a pure view.
+
+export struct PanelAction {
+    label: string,
+    danger: bool,
+}
+
+component HexButton inherits Rectangle {
+    in property <string> label;
+    in property <brush> fill-color;
+    in property <float> b;            // bloom 0..1 (animated by caller binding)
+    callback chosen;
+    callback pointer-x(length);       // touch x within this hex (ruling (b) look)
+    width: (34 + 44 * root.b) * 1px;
+    height: (34 + 44 * root.b) * 1px;
+    opacity: root.b;
+    Path {
+        width: 100%;
+        height: 100%;
+        viewbox-x: 0;
+        viewbox-y: 0;
+        viewbox-width: 100;
+        viewbox-height: 100;
+        commands: "M 96 50 L 73 89.8 L 27 89.8 L 4 50 L 27 10.2 L 73 10.2 Z";
+        fill: root.fill-color;
+        stroke: #cfd6ff;
+        stroke-width: 1.5px;
+    }
+    Text {
+        text: root.label;
+        color: #f2f3fa;
+        font-size: 11px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    TouchArea {
+        changed mouse-x => { root.pointer-x(self.mouse-x); }
+        clicked => { root.chosen(); }
+    }
+}
+
+component ActionButton inherits Rectangle {
+    in property <string> label;
+    in property <bool> danger;
+    callback clicked;
+    height: 40px;
+    border-radius: 8px;
+    background: root.danger ? #a1232a : (ta.has-hover ? #39406b : #262b3d);
+    border-width: 1px;
+    border-color: root.danger ? #e0646b : #4a5288;
+    Text {
+        text: root.label;
+        color: #f2f3fa;
+        font-size: 13px;
+        font-weight: 700;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+    }
+    ta := TouchArea {
+        clicked => { root.clicked(); }
+    }
+}
+
+export component AppWindow inherits Window {
+    background: #101018;
+    title: "ache companion — Lana";
+
+    // ---- the rendered strips, embedded in the binary ----
+    out property <image> strip-idle: @image-url("../assets/idle_strip.png");
+    out property <image> strip-gun: @image-url("../assets/gun_strip.png");
+    out property <image> strip-look-m1000: @image-url("../assets/look-1000_strip.png");
+    out property <image> strip-look-m0500: @image-url("../assets/look-0500_strip.png");
+    out property <image> strip-look-p0500: @image-url("../assets/look+0500_strip.png");
+    out property <image> strip-look-p1000: @image-url("../assets/look+1000_strip.png");
+
+    // ---- view state driven from Rust ----
+    in property <image> strip;
+    in property <int> strip-rows: 8;
+    in property <int> frame: 0;
+    in property <float> bloom: 0;          // 0 rest, 1 bloomed (target)
+    in property <bool> panel-open: false;
+    in property <string> panel-title: "";
+    in property <string> panel-body: "";
+    in property <string> panel-voice: "";  // her line, UI copy (never data, never safety)
+    in property <int> panel-kind: 0;       // 0 normal, 1 stop, 2 error
+    in property <[PanelAction]> panel-actions: [];
+    in property <string> footer: "";
+    in property <string> status-line: "";
+
+    callback hex-clicked(int);
+    callback figure-clicked;
+    callback figure-release;               // touch lifted: ease the look home
+    callback pointer-x(length);            // stage x of the touch over her or a hex
+    callback dismiss-clicked;
+    callback close-panel;
+    callback panel-action(int);
+
+    // stage geometry: she stands centred; the ring rides her upper body
+    property <length> cx: root.width / 2;
+    property <length> fig-x: root.cx - 150px;
+    property <length> fig-y: 30px;
+    property <length> ring-y: root.fig-y + 210px;
+
+    // tap-away dismiss layer (below everything else)
+    TouchArea {
+        clicked => { root.dismiss-clicked(); }
+    }
+
+    // floor shadow under her feet
+    Rectangle {
+        x: root.fig-x + 25px;
+        y: root.fig-y + 578px;
+        width: 250px;
+        height: 34px;
+        border-radius: 17px;
+        background: @radial-gradient(circle, #00000088 0%, #00000000 70%);
+    }
+
+    // ---- Lana figure: clipped strip viewport ----
+    figure := Rectangle {
+        x: root.fig-x;
+        y: root.fig-y;
+        width: 300px;
+        height: 600px;
+        clip: true;
+        Image {
+            source: root.strip;
+            image-fit: fill;
+            width: 3600px;
+            height: root.strip-rows * 600px;
+            x: -mod(root.frame, 12) * 300px;
+            y: -floor(root.frame / 12) * 600px;
+        }
+        TouchArea {
+            changed mouse-x => { root.pointer-x(figure.x + self.mouse-x); }
+            pointer-event(event) => {
+                if (event.kind == PointerEventKind.up) {
+                    root.figure-release();
+                }
+            }
+            clicked => { root.figure-clicked(); }
+        }
+    }
+
+    // status pill under the figure
+    Rectangle {
+        x: root.fig-x;
+        y: root.fig-y + 616px;
+        width: 300px;
+        height: 30px;
+        border-radius: 15px;
+        background: #14161fcc;
+        Text {
+            text: root.status-line;
+            color: #aab1c8;
+            font-size: 11px;
+            horizontal-alignment: center;
+            vertical-alignment: center;
+        }
+    }
+
+    // ---- hexagon bloom: ring around her upper body ----
+    // unit dirs clockwise from top, as the desktop.
+    hex0 := HexButton {
+        property <float> bb: root.bloom;
+        animate bb { duration: 240ms; delay: 0ms; easing: ease-out; }
+        b: self.bb;
+        x: root.cx + 0.0 * (36px + 118px * self.bb) - self.width / 2;
+        y: root.ring-y + -1.0 * (36px + 118px * self.bb) - self.height / 2;
+        label: "Status";
+        fill-color: #3b4a8f;
+        chosen => { root.hex-clicked(0); }
+        pointer-x(mx) => { root.pointer-x(self.x + mx); }
+    }
+    hex1 := HexButton {
+        property <float> bb: root.bloom;
+        animate bb { duration: 240ms; delay: 45ms; easing: ease-out; }
+        b: self.bb;
+        x: root.cx + 0.866 * (36px + 118px * self.bb) - self.width / 2;
+        y: root.ring-y + -0.5 * (36px + 118px * self.bb) - self.height / 2;
+        label: "Devices";
+        fill-color: #3b4a8f;
+        chosen => { root.hex-clicked(1); }
+        pointer-x(mx) => { root.pointer-x(self.x + mx); }
+    }
+    hex2 := HexButton {
+        property <float> bb: root.bloom;
+        animate bb { duration: 240ms; delay: 90ms; easing: ease-out; }
+        b: self.bb;
+        x: root.cx + 0.866 * (36px + 118px * self.bb) - self.width / 2;
+        y: root.ring-y + 0.5 * (36px + 118px * self.bb) - self.height / 2;
+        label: "Patterns";
+        fill-color: #5a3b8f;
+        chosen => { root.hex-clicked(2); }
+        pointer-x(mx) => { root.pointer-x(self.x + mx); }
+    }
+    hex3 := HexButton {
+        property <float> bb: root.bloom;
+        animate bb { duration: 240ms; delay: 135ms; easing: ease-out; }
+        b: self.bb;
+        x: root.cx + 0.0 * (36px + 118px * self.bb) - self.width / 2;
+        y: root.ring-y + 1.0 * (36px + 118px * self.bb) - self.height / 2;
+        label: "STOP";
+        fill-color: #a1232a;
+        chosen => { root.hex-clicked(3); }
+        pointer-x(mx) => { root.pointer-x(self.x + mx); }
+    }
+    hex4 := HexButton {
+        property <float> bb: root.bloom;
+        animate bb { duration: 240ms; delay: 180ms; easing: ease-out; }
+        b: self.bb;
+        x: root.cx + -0.866 * (36px + 118px * self.bb) - self.width / 2;
+        y: root.ring-y + 0.5 * (36px + 118px * self.bb) - self.height / 2;
+        label: "Power";
+        fill-color: #5a3b8f;
+        chosen => { root.hex-clicked(4); }
+        pointer-x(mx) => { root.pointer-x(self.x + mx); }
+    }
+    hex5 := HexButton {
+        property <float> bb: root.bloom;
+        animate bb { duration: 240ms; delay: 225ms; easing: ease-out; }
+        b: self.bb;
+        x: root.cx + -0.866 * (36px + 118px * self.bb) - self.width / 2;
+        y: root.ring-y + -0.5 * (36px + 118px * self.bb) - self.height / 2;
+        label: "Pairing";
+        fill-color: #2e6f6a;
+        chosen => { root.hex-clicked(5); }
+        pointer-x(mx) => { root.pointer-x(self.x + mx); }
+    }
+
+    // ---- panel: bottom sheet ----
+    panel := Rectangle {
+        property <float> pop: root.panel-open ? 1 : 0;
+        animate pop { duration: 170ms; easing: ease-out; }
+        x: 10px;
+        y: root.height - self.height - 10px + (1 - self.pop) * 16px;
+        width: root.width - 20px;
+        height: min(470px, root.height * 0.54);
+        opacity: self.pop;
+        visible: self.pop > 0.02;
+        border-radius: 14px;
+        background: #171a24f2;
+        border-width: 1px;
+        border-color: root.panel-kind == 1 ? #a1232a : (root.panel-kind == 2 ? #b98a2e : #39406b);
+        // swallow touches on the panel body so they never reach tap-away
+        TouchArea { }
+        VerticalLayout {
+            padding: 16px;
+            spacing: 9px;
+            HorizontalLayout {
+                Text {
+                    text: root.panel-title;
+                    color: #f2f3fa;
+                    font-size: 19px;
+                    font-weight: 700;
+                    vertical-alignment: center;
+                }
+                Rectangle {
+                    width: 34px;
+                    height: 34px;
+                    border-radius: 17px;
+                    background: #262b3d;
+                    Text {
+                        text: "×";
+                        color: #cfd6ff;
+                        font-size: 18px;
+                        horizontal-alignment: center;
+                        vertical-alignment: center;
+                    }
+                    TouchArea {
+                        clicked => { root.close-panel(); }
+                    }
+                }
+            }
+            Rectangle {
+                height: 1px;
+                background: #39406b;
+            }
+            if root.panel-voice != "": VerticalLayout {
+                spacing: 2px;
+                Text {
+                    text: "“" + root.panel-voice + "”";
+                    color: #cbb6ff;
+                    font-size: 13.5px;
+                    font-italic: true;
+                    wrap: word-wrap;
+                }
+                Text {
+                    text: "— Lana · UI copy, not device data";
+                    color: #7d84a0;
+                    font-size: 10.5px;
+                }
+            }
+            Text {
+                text: root.panel-body;
+                color: #d7dbeb;
+                font-size: 13.5px;
+                wrap: word-wrap;
+                vertical-stretch: 1;
+            }
+            if root.panel-actions.length > 0: VerticalLayout {
+                spacing: 7px;
+                for a[i] in root.panel-actions: ActionButton {
+                    label: a.label;
+                    danger: a.danger;
+                    clicked => { root.panel-action(i); }
+                }
+            }
+            Text {
+                text: root.footer;
+                color: #7d84a0;
+                font-size: 10.5px;
+                wrap: word-wrap;
+            }
+        }
+    }
+}
