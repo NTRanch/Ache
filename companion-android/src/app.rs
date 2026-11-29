@@ -414,8 +414,8 @@ mod platform {
     use std::sync::OnceLock;
 
     use ache_companion_panel::logic::BlePerm;
-    use jni::objects::{JObject, JValue};
-    use jni::JavaVM;
+    use jni21::objects::{JObject, JValue};
+    use jni21::JavaVM;
 
     static APP: OnceLock<slint::android::AndroidApp> = OnceLock::new();
 
@@ -427,7 +427,7 @@ mod platform {
         APP.get()
     }
 
-    fn sdk_int(env: &mut jni::JNIEnv) -> i32 {
+    fn sdk_int(env: &mut jni21::JNIEnv) -> i32 {
         env.get_static_field("android/os/Build$VERSION", "SDK_INT", "I")
             .and_then(|v| v.i())
             .unwrap_or(0)
@@ -444,11 +444,11 @@ mod platform {
         }
     }
 
-    fn with_activity<R>(f: impl FnOnce(&mut jni::JNIEnv, &JObject) -> R) -> Option<R> {
+    fn with_activity<R>(f: impl FnOnce(&mut jni21::JNIEnv, &JObject) -> R) -> Option<R> {
         let app = APP.get()?;
-        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni::sys::JavaVM) }.ok()?;
+        let vm = unsafe { JavaVM::from_raw(app.vm_as_ptr() as *mut jni21::sys::JavaVM) }.ok()?;
         let mut env = vm.attach_current_thread().ok()?;
-        let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni::sys::jobject) };
+        let activity = unsafe { JObject::from_raw(app.activity_as_ptr() as jni21::sys::jobject) };
         Some(f(&mut env, &activity))
     }
 

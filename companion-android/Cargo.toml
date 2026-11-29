@@ -13,7 +13,12 @@ serde_json = "1"
 slint = { version = "=1.19.1", features = ["backend-android-activity-06"] }
 
 [target.'cfg(target_os = "android")'.dependencies]
-jni = "0.21"
+jni = "0.22"
+jni21 = { package = "jni", version = "0.21" }
+# btleplug's prescribed Android platform init runs in android_main
+# (see lib.rs); jni 0.22 is the major btleplug 0.13 builds on, kept
+# beside the shell's 0.21 used for permission calls.
+btleplug = "0.13"
 
 [build-dependencies]
 slint-build = "=1.19.1"
