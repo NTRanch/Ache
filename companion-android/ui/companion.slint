@@ -8,6 +8,8 @@
 // release the glue eases her back to idle.
 // All state lives in Rust; this file is a pure view.
 
+import { ScrollView } from "std-widgets.slint";
+
 export struct PanelAction {
     label: string,
     danger: bool,
@@ -244,7 +246,7 @@ export component AppWindow inherits Window {
         x: 10px;
         y: root.height - self.height - 10px + (1 - self.pop) * 16px;
         width: root.width - 20px;
-        height: min(470px, root.height * 0.54);
+        height: min(560px, root.height * 0.62);
         opacity: self.pop;
         visible: self.pop > 0.02;
         border-radius: 14px;
@@ -300,12 +302,17 @@ export component AppWindow inherits Window {
                     font-size: 10.5px;
                 }
             }
-            Text {
-                text: root.panel-body;
-                color: #d7dbeb;
-                font-size: 13.5px;
-                wrap: word-wrap;
+            ScrollView {
                 vertical-stretch: 1;
+                Text {
+                    text: root.panel-body;
+                    color: #d7dbeb;
+                    font-size: 13.5px;
+                    wrap: word-wrap;
+                    // panel width minus its padding, less scrollbar slack:
+                    // the sheet scrolls its body, the actions stay pinned
+                    width: root.width - 58px;
+                }
             }
             if root.panel-actions.length > 0: VerticalLayout {
                 spacing: 7px;
