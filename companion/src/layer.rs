@@ -28,7 +28,10 @@ use smithay_client_toolkit::{
     registry::{ProvidesRegistryState, RegistryState},
     registry_handlers,
     seat::{
-        pointer::{CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer, BTN_LEFT},
+        pointer::{
+            CursorIcon, PointerEvent, PointerEventKind, PointerHandler, ThemeSpec, ThemedPointer,
+            BTN_LEFT,
+        },
         Capability, SeatHandler, SeatState,
     },
     shell::{
@@ -230,7 +233,9 @@ impl Wl {
             region.add(x, y, w, h);
         }
         // Double-buffered state: lands on the next commit (draw or here).
-        self.layer.wl_surface().set_input_region(Some(region.wl_region()));
+        self.layer
+            .wl_surface()
+            .set_input_region(Some(region.wl_region()));
         self.layer.commit();
     }
 
@@ -252,7 +257,12 @@ impl Wl {
         };
         // wl_shm ARGB8888 is little-endian: bytes B, G, R, A, premultiplied —
         // the same premultiplication the software renderer produces.
-        for (dst, src) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(self.pixels.iter()) {
+        for (dst, src) in canvas
+            .as_chunks_mut::<4>()
+            .0
+            .iter_mut()
+            .zip(self.pixels.iter())
+        {
             dst[0] = src.blue;
             dst[1] = src.green;
             dst[2] = src.red;
@@ -301,15 +311,42 @@ fn map_button(button: u32) -> PointerEventButton {
 }
 
 impl CompositorHandler for Wl {
-    fn scale_factor_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: i32) {
+    fn scale_factor_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: i32,
+    ) {
         // Named gap: buffers are scale 1; a HiDPI output upscales her.
     }
-    fn transform_changed(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: wl_output::Transform) {}
+    fn transform_changed(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: wl_output::Transform,
+    ) {
+    }
     fn frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: u32) {
         self.frame_pending = false;
     }
-    fn surface_enter(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
-    fn surface_leave(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_surface::WlSurface, _: &wl_output::WlOutput) {}
+    fn surface_enter(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
+    fn surface_leave(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_surface::WlSurface,
+        _: &wl_output::WlOutput,
+    ) {
+    }
 }
 
 impl OutputHandler for Wl {
@@ -351,19 +388,37 @@ impl SeatHandler for Wl {
         &mut self.seat_state
     }
     fn new_seat(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat) {}
-    fn new_capability(&mut self, _: &Connection, qh: &QueueHandle<Self>, seat: wl_seat::WlSeat, capability: Capability) {
+    fn new_capability(
+        &mut self,
+        _: &Connection,
+        qh: &QueueHandle<Self>,
+        seat: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
         if capability == Capability::Pointer && self.pointer.is_none() {
             let cursor_surface = self.compositor.create_surface(qh);
             self.pointer = self
                 .seat_state
-                .get_pointer_with_theme(qh, &seat, self.shm.wl_shm(), cursor_surface, ThemeSpec::default())
+                .get_pointer_with_theme(
+                    qh,
+                    &seat,
+                    self.shm.wl_shm(),
+                    cursor_surface,
+                    ThemeSpec::default(),
+                )
                 .ok();
         }
         if capability == Capability::Keyboard && self.keyboard.is_none() {
             self.keyboard = Some(seat.get_keyboard(qh, ()));
         }
     }
-    fn remove_capability(&mut self, _: &Connection, _: &QueueHandle<Self>, _: wl_seat::WlSeat, capability: Capability) {
+    fn remove_capability(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: wl_seat::WlSeat,
+        capability: Capability,
+    ) {
         if capability == Capability::Pointer {
             if let Some(p) = self.pointer.take() {
                 p.pointer().release();
@@ -379,7 +434,13 @@ impl SeatHandler for Wl {
 }
 
 impl PointerHandler for Wl {
-    fn pointer_frame(&mut self, _: &Connection, _: &QueueHandle<Self>, _: &wl_pointer::WlPointer, events: &[PointerEvent]) {
+    fn pointer_frame(
+        &mut self,
+        _: &Connection,
+        _: &QueueHandle<Self>,
+        _: &wl_pointer::WlPointer,
+        events: &[PointerEvent],
+    ) {
         for event in events {
             if &event.surface == self.layer.wl_surface() {
                 self.pointer_event(event);
@@ -401,13 +462,21 @@ impl Dispatch<wl_keyboard::WlKeyboard, ()> for Wl {
     ) {
         match event {
             wl_keyboard::Event::Enter { surface, .. } if &surface == state.layer.wl_surface() => {
-                state.window.dispatch_event(WindowEvent::WindowActiveChanged(true));
+                state
+                    .window
+                    .dispatch_event(WindowEvent::WindowActiveChanged(true));
             }
             wl_keyboard::Event::Leave { surface, .. } if &surface == state.layer.wl_surface() => {
-                state.window.dispatch_event(WindowEvent::WindowActiveChanged(false));
+                state
+                    .window
+                    .dispatch_event(WindowEvent::WindowActiveChanged(false));
                 state.shared.focus_lost.set(true);
             }
-            wl_keyboard::Event::Key { key, state: WEnum::Value(ks), .. } if key == KEY_ESC => {
+            wl_keyboard::Event::Key {
+                key,
+                state: WEnum::Value(ks),
+                ..
+            } if key == KEY_ESC => {
                 let text = Key::Escape.into();
                 let ev = match ks {
                     wl_keyboard::KeyState::Pressed => WindowEvent::KeyPressed { text },

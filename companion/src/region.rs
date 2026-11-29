@@ -31,7 +31,8 @@ pub fn cell_spans(
         let band_h = BAND.min(dh - band_y);
         // source rows covered by this band
         let sy0 = (band_y as u64 * cell_h as u64 / dh as u64) as u32;
-        let sy1 = (((band_y + band_h) as u64 * cell_h as u64).div_ceil(dh as u64) as u32).min(cell_h);
+        let sy1 =
+            (((band_y + band_h) as u64 * cell_h as u64).div_ceil(dh as u64) as u32).min(cell_h);
         let mut lo: Option<u32> = None;
         let mut hi: u32 = 0;
         for sy in sy0..sy1 {
@@ -95,7 +96,13 @@ mod tests {
     #[test]
     fn opaque_block_maps_to_scaled_window_rect() {
         // a block at cell x 100..140, y 200..280 (cell 240x480 -> 300x600, x1.25)
-        let a = |x: u32, y: u32| if (100..140).contains(&x) && (200..280).contains(&y) { 255 } else { 0 };
+        let a = |x: u32, y: u32| {
+            if (100..140).contains(&x) && (200..280).contains(&y) {
+                255
+            } else {
+                0
+            }
+        };
         let spans = cell_spans(a, 240, 480, DST);
         assert!(!spans.is_empty());
         let top = spans.iter().map(|r| r.1).min().unwrap();

@@ -37,7 +37,12 @@ const WINDOW: (u32, u32) = (940, 720);
 const FIGURE: Rect = (520, 40, 300, 600);
 const PANEL: Rect = (36, 96, 424, 500);
 /// Bounding box of the full bloom: centre (670, 250), radius 154, hex 78.
-const BLOOM_RING: Rect = (670 - 154 - 39, 250 - 154 - 39, 2 * (154 + 39), 2 * (154 + 39));
+const BLOOM_RING: Rect = (
+    670 - 154 - 39,
+    250 - 154 - 39,
+    2 * (154 + 39),
+    2 * (154 + 39),
+);
 const STRIP_CELL: (u32, u32) = (240, 480);
 const STRIP_COLS: u32 = 12;
 const IDLE_FRAMES: i32 = 96;
@@ -49,7 +54,13 @@ const FRAME_MS: u128 = 42;
 // yaw stops over the idle loop; stop 0 is the idle strip itself (pixel-equal,
 // run-2 control). She shows only real renders — no tilt, warp or crossfade.
 const LOOK_STOPS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
-const LOOK_FILES: [&str; 5] = ["look-1000_strip.png", "look-0500_strip.png", "", "look+0500_strip.png", "look+1000_strip.png"];
+const LOOK_FILES: [&str; 5] = [
+    "look-1000_strip.png",
+    "look-0500_strip.png",
+    "",
+    "look+0500_strip.png",
+    "look+1000_strip.png",
+];
 const LOOK_IDLE: usize = 2;
 /// Her head's window x; a pointer LOOK_SPAN px either side is full yaw. The
 /// pointer is only reported over her and the hexes (bloom x ≈ 497..843), so
@@ -78,7 +89,11 @@ fn ease(cur: f32, target: f32, dt_s: f32) -> f32 {
 /// not flicker between two strips.
 fn pick_stop(look: f32, current: usize) -> usize {
     let nearest = (0..LOOK_STOPS.len())
-        .min_by(|&a, &b| (LOOK_STOPS[a] - look).abs().total_cmp(&(LOOK_STOPS[b] - look).abs()))
+        .min_by(|&a, &b| {
+            (LOOK_STOPS[a] - look)
+                .abs()
+                .total_cmp(&(LOOK_STOPS[b] - look).abs())
+        })
         .unwrap_or(LOOK_IDLE);
     if nearest != current && (LOOK_STOPS[current] - look).abs() > 0.25 + 0.05 {
         nearest
@@ -111,7 +126,9 @@ fn fmt_status(v: &Value) -> String {
     let armed = v.get("armed").and_then(Value::as_bool) == Some(true);
     lines.push(format!("Master switch: {}", master_word(armed)));
     if let Some(c) = v.get("intensity_ceiling").and_then(Value::as_u64) {
-        lines.push(format!("Intensity ceiling: {c} (set in ache's config, enforced by ache)"));
+        lines.push(format!(
+            "Intensity ceiling: {c} (set in ache's config, enforced by ache)"
+        ));
     }
     if let Some(t) = v.get("transport").and_then(Value::as_str) {
         lines.push(format!("Transport: {t}"));
@@ -142,13 +159,23 @@ fn fmt_status(v: &Value) -> String {
 /// T2 Patterns: (button label, ache tool, arguments). Runs are 4 s; the
 /// strengths are requests — ache clamps each to its ceiling.
 fn pattern_call(i: i32) -> Option<(&'static str, &'static str, Value)> {
-    let preset = |label, name| Some((label, "lovense_preset", json!({"name": name, "time_sec": 4})));
+    let preset = |label, name| {
+        Some((
+            label,
+            "lovense_preset",
+            json!({"name": name, "time_sec": 4}),
+        ))
+    };
     match i {
         0 => preset("Pulse", "pulse"),
         1 => preset("Wave", "wave"),
         2 => preset("Fireworks", "fireworks"),
         3 => preset("Earthquake", "earthquake"),
-        4 => Some(("Ramp", "lovense_pattern", json!({"interval_ms": 400, "strengths": [4, 8, 12, 8, 4], "time_sec": 4}))),
+        4 => Some((
+            "Ramp",
+            "lovense_pattern",
+            json!({"interval_ms": 400, "strengths": [4, 8, 12, 8, 4], "time_sec": 4}),
+        )),
         _ => None,
     }
 }
@@ -157,7 +184,12 @@ fn pattern_call(i: i32) -> Option<(&'static str, &'static str, Value)> {
 /// scale). A request, not a promise: ache clamps it to its ceiling and the
 /// panel shows only what ache reports it sent.
 fn power_call(i: i32) -> Option<(&'static str, Value)> {
-    let req = |label, strength| Some((label, json!({"feature": "Vibrate", "strength": strength, "time_sec": 4})));
+    let req = |label, strength| {
+        Some((
+            label,
+            json!({"feature": "Vibrate", "strength": strength, "time_sec": 4}),
+        ))
+    };
     match i {
         0 => req("Low · 5", 5),
         1 => req("Medium · 10", 10),
@@ -224,7 +256,11 @@ fn fmt_pairing(v: &Value) -> String {
         format!("Paired: {}", yes_no(v, "paired")),
         format!("QR code issued: {}", yes_no(v, "qr_issued")),
     ];
-    if let Some(n) = v.get("note").and_then(Value::as_str).filter(|n| !n.is_empty()) {
+    if let Some(n) = v
+        .get("note")
+        .and_then(Value::as_str)
+        .filter(|n| !n.is_empty())
+    {
         lines.push(n.to_string());
     }
     lines.join("\n")
@@ -232,7 +268,10 @@ fn fmt_pairing(v: &Value) -> String {
 
 /// T3: ache_pairing request_qr — the invitation exactly as ache returned it.
 fn fmt_qr(v: &Value) -> String {
-    let mut lines = vec!["QR code issued by Lovense through ache. It is an invitation: it pairs nothing by itself.".to_string()];
+    let mut lines = vec![
+        "QR code issued by Lovense through ache. It is an invitation: it pairs nothing by itself."
+            .to_string(),
+    ];
     match v.pointer("/qr/qr_code").and_then(Value::as_str) {
         Some(q) => lines.push(q.to_string()),
         None => lines.push("ache's reply carried no QR code.".into()),
@@ -269,7 +308,9 @@ fn fmt_stop(v: &Value) -> String {
         None => "STOP call returned.".to_string(),
     }];
     if v.get("armed").and_then(Value::as_bool) == Some(false) {
-        lines.push("Master switch: OFF (safe). Output needs a fresh arm from the Status panel.".into());
+        lines.push(
+            "Master switch: OFF (safe). Output needs a fresh arm from the Status panel.".into(),
+        );
     }
     lines.join("\n")
 }
@@ -475,7 +516,11 @@ fn lana_line(hex: i32, transport: Option<&str>, reachable: Option<bool>) -> Opti
 }
 
 fn set_voice(ui: &AppWindow, s: &Ui, hex: i32) {
-    ui.set_panel_voice(lana_line(hex, s.transport.as_deref(), s.reachable).unwrap_or("").into());
+    ui.set_panel_voice(
+        lana_line(hex, s.transport.as_deref(), s.reachable)
+            .unwrap_or("")
+            .into(),
+    );
 }
 
 /// Every panel change clears her line first: a safety panel can never
@@ -507,9 +552,15 @@ fn master_actions(armed: Option<bool>) -> Vec<(&'static str, bool)> {
 fn panel_actions(hex: i32, armed: Option<bool>) -> Vec<(&'static str, bool)> {
     match hex {
         HEX_STATUS => master_actions(armed),
-        HEX_PATTERNS => (0..5).filter_map(pattern_call).map(|(label, _, _)| (label, false)).collect(),
+        HEX_PATTERNS => (0..5)
+            .filter_map(pattern_call)
+            .map(|(label, _, _)| (label, false))
+            .collect(),
         HEX_PAIRING => vec![("Request QR code", false)],
-        HEX_POWER => (0..4).filter_map(power_call).map(|(label, _)| (label, false)).collect(),
+        HEX_POWER => (0..4)
+            .filter_map(power_call)
+            .map(|(label, _)| (label, false))
+            .collect(),
         _ => vec![],
     }
 }
@@ -555,7 +606,11 @@ fn stop_now(ui: &AppWindow, s: &mut Ui, mcp: &McpHandle) {
     let rx = mcp.stop();
     s.gen += 1;
     s.pending.retain(|p| p.call == Call::Probe);
-    s.pending.push(Pending { gen: s.gen, call: Call::Stop, rx });
+    s.pending.push(Pending {
+        gen: s.gen,
+        call: Call::Stop,
+        rx,
+    });
     s.panel_open = true;
     s.panel_hex = HEX_STOP;
     ui.set_panel_open(true);
@@ -663,29 +718,65 @@ fn panel_action(ui: &AppWindow, s: &mut Ui, index: i32, mcp: &McpHandle) {
             None => return,
         };
         s.gen += 1;
-        set_panel(ui, "Device status", if call == Call::Arm { "Arming…" } else { "Disarming…" }, 0, &[]);
-        s.pending.push(Pending { gen: s.gen, call, rx: mcp.call(tool, json!({})) });
+        set_panel(
+            ui,
+            "Device status",
+            if call == Call::Arm {
+                "Arming…"
+            } else {
+                "Disarming…"
+            },
+            0,
+            &[],
+        );
+        s.pending.push(Pending {
+            gen: s.gen,
+            call,
+            rx: mcp.call(tool, json!({})),
+        });
         return;
     }
     if s.panel_hex == HEX_PATTERNS {
-        let Some((label, tool, args)) = pattern_call(index) else { return };
+        let Some((label, tool, args)) = pattern_call(index) else {
+            return;
+        };
         s.gen += 1;
         set_panel(ui, "Patterns", &format!("{label}: asking ache…"), 0, &[]);
-        s.pending.push(Pending { gen: s.gen, call: Call::Output, rx: mcp.call(tool, args) });
+        s.pending.push(Pending {
+            gen: s.gen,
+            call: Call::Output,
+            rx: mcp.call(tool, args),
+        });
         return;
     }
     if s.panel_hex == HEX_POWER {
-        let Some((label, args)) = power_call(index) else { return };
+        let Some((label, args)) = power_call(index) else {
+            return;
+        };
         s.gen += 1;
-        set_panel(ui, "Power (intensity)", &format!("{label}: asking ache…"), 0, &[]);
-        s.pending.push(Pending { gen: s.gen, call: Call::Output, rx: mcp.call("lovense_function", args) });
+        set_panel(
+            ui,
+            "Power (intensity)",
+            &format!("{label}: asking ache…"),
+            0,
+            &[],
+        );
+        s.pending.push(Pending {
+            gen: s.gen,
+            call: Call::Output,
+            rx: mcp.call("lovense_function", args),
+        });
         return;
     }
     if s.panel_hex == HEX_PAIRING && index == 0 {
         // an explicit operator act: an invitation, never device output
         s.gen += 1;
         set_panel(ui, "Pairing", "Asking ache for a QR code…", 0, &[]);
-        s.pending.push(Pending { gen: s.gen, call: Call::Qr, rx: mcp.call("ache_pairing", json!({"action": "request_qr"})) });
+        s.pending.push(Pending {
+            gen: s.gen,
+            call: Call::Qr,
+            rx: mcp.call("ache_pairing", json!({"action": "request_qr"})),
+        });
     }
 }
 
@@ -706,7 +797,9 @@ fn select_window_layer(shared: &Rc<layer::Shared>) -> bool {
     // Only an explicit Wayland session gets a layer surface; never guess a
     // socket (that could land her on a desktop nobody asked for).
     if std::env::var_os("WAYLAND_DISPLAY").is_none() {
-        eprintln!("window layer: plain window (no WAYLAND_DISPLAY) — no always-on-top, no click-through");
+        eprintln!(
+            "window layer: plain window (no WAYLAND_DISPLAY) — no always-on-top, no click-through"
+        );
         return false;
     }
     match layer::LayerPlatform::new(WINDOW, shared.clone()) {
@@ -738,14 +831,23 @@ fn main() {
     let (idle, idle_mask) = load_strip("idle_strip.png", IDLE_FRAMES as u32);
     let (gun, gun_mask) = load_strip("gun_strip.png", GUN_FRAMES as u32);
     let look = load_look(&idle, &idle_mask);
-    let strips = Rc::new(Strips { idle, gun, gun_mask, look });
+    let strips = Rc::new(Strips {
+        idle,
+        gun,
+        gun_mask,
+        look,
+    });
     ui.set_strip(strips.idle.clone());
     ui.set_strip_rows(8);
 
     // Learn transport and master state from the server itself (read-only).
     {
         let mut s = st.borrow_mut();
-        s.pending.push(Pending { gen: 0, call: Call::Probe, rx: mcp.call("lovense_status", json!({})) });
+        s.pending.push(Pending {
+            gen: 0,
+            call: Call::Probe,
+            rx: mcp.call("lovense_status", json!({})),
+        });
         ui.set_status_line("hover Lana for the menu".into());
         ui.set_footer(s.footer().into());
     }
@@ -825,7 +927,11 @@ fn main() {
             if hex == HEX_STOP {
                 stop_now(&ui, &mut s, &mcp);
             }
-            s.mode = Mode::Gesture { hex, started: Instant::now(), panel_fired: hex == HEX_STOP };
+            s.mode = Mode::Gesture {
+                hex,
+                started: Instant::now(),
+                panel_fired: hex == HEX_STOP,
+            };
             ui.set_strip(strips.gun.clone());
             ui.set_strip_rows(4);
             ui.set_frame(0);
@@ -835,119 +941,148 @@ fn main() {
     // ---- 33 ms tick: dwell/grace timers, strip playback, replies, input region ----
     let weak = ui.as_weak();
     let timer = slint::Timer::default();
-    timer.start(slint::TimerMode::Repeated, Duration::from_millis(33), move || {
-        let Some(ui) = weak.upgrade() else { return };
-        let mut s = st.borrow_mut();
-        let now = Instant::now();
+    timer.start(
+        slint::TimerMode::Repeated,
+        Duration::from_millis(33),
+        move || {
+            let Some(ui) = weak.upgrade() else { return };
+            let mut s = st.borrow_mut();
+            let now = Instant::now();
 
-        // presence: bloom after 120 ms dwell; collapse after 600 ms grace.
-        // The bloom may open over a panel: STOP stays one hover away in
-        // every state except mid-gesture.
-        let present = s.present();
-        if present {
-            s.left_at = None;
-            if s.hover_since.is_none() {
-                s.hover_since = Some(now);
+            // presence: bloom after 120 ms dwell; collapse after 600 ms grace.
+            // The bloom may open over a panel: STOP stays one hover away in
+            // every state except mid-gesture.
+            let present = s.present();
+            if present {
+                s.left_at = None;
+                if s.hover_since.is_none() {
+                    s.hover_since = Some(now);
+                }
+            } else {
+                s.hover_since = None;
+                if s.left_at.is_none() {
+                    s.left_at = Some(now);
+                }
             }
-        } else {
-            s.hover_since = None;
-            if s.left_at.is_none() {
-                s.left_at = Some(now);
+            if present
+                && !s.bloomed
+                && s.mode == Mode::Idle
+                && s.hover_since
+                    .is_some_and(|t| now.duration_since(t) > Duration::from_millis(120))
+            {
+                s.bloomed = true;
+                ui.set_bloom(1.0);
             }
-        }
-        if present
-            && !s.bloomed
-            && s.mode == Mode::Idle
-            && s.hover_since.is_some_and(|t| now.duration_since(t) > Duration::from_millis(120))
-        {
-            s.bloomed = true;
-            ui.set_bloom(1.0);
-        }
-        if !present && s.bloomed && s.left_at.is_some_and(|t| now.duration_since(t) > Duration::from_millis(600)) {
-            s.bloomed = false;
-            ui.set_bloom(0.0);
-        }
-
-        // clicked elsewhere (layer-shell: keyboard focus moved away)
-        if shared.focus_lost.replace(false) && (s.panel_open || s.bloomed) {
-            dismiss(&ui, &mut s, &strips);
-        }
-
-        // ruling (b): in bloom her eyes/head follow the pointer; otherwise
-        // (and on leave) she eases back to idle. Only rendered stops show.
-        let dt = now.duration_since(s.last_tick).as_secs_f32();
-        s.last_tick = now;
-        if s.mode == Mode::Idle {
-            let target = look_target(s.pointer_x, s.bloomed);
-            s.look = ease(s.look, target, dt);
-            let stop = pick_stop(s.look, s.look_stop);
-            if stop != s.look_stop {
-                // evidence marker: which real render is on screen, and why
-                eprintln!("look: stop {:+} (look {:+.2}, pointer x {:?}, bloomed {})", LOOK_STOPS[stop], s.look, s.pointer_x, s.bloomed);
-                s.look_stop = stop;
-                ui.set_strip(strips.look[stop].0.clone());
+            if !present
+                && s.bloomed
+                && s.left_at
+                    .is_some_and(|t| now.duration_since(t) > Duration::from_millis(600))
+            {
+                s.bloomed = false;
+                ui.set_bloom(0.0);
             }
-        }
 
-        // strip playback
-        match s.mode {
-            Mode::Idle => {
-                if now.duration_since(s.last_frame_at).as_millis() >= FRAME_MS {
-                    s.last_frame_at = now;
-                    s.idle_frame = (s.idle_frame + 1) % IDLE_FRAMES;
-                    s.frame = s.idle_frame;
+            // clicked elsewhere (layer-shell: keyboard focus moved away)
+            if shared.focus_lost.replace(false) && (s.panel_open || s.bloomed) {
+                dismiss(&ui, &mut s, &strips);
+            }
+
+            // ruling (b): in bloom her eyes/head follow the pointer; otherwise
+            // (and on leave) she eases back to idle. Only rendered stops show.
+            let dt = now.duration_since(s.last_tick).as_secs_f32();
+            s.last_tick = now;
+            if s.mode == Mode::Idle {
+                let target = look_target(s.pointer_x, s.bloomed);
+                s.look = ease(s.look, target, dt);
+                let stop = pick_stop(s.look, s.look_stop);
+                if stop != s.look_stop {
+                    // evidence marker: which real render is on screen, and why
+                    eprintln!(
+                        "look: stop {:+} (look {:+.2}, pointer x {:?}, bloomed {})",
+                        LOOK_STOPS[stop], s.look, s.pointer_x, s.bloomed
+                    );
+                    s.look_stop = stop;
+                    ui.set_strip(strips.look[stop].0.clone());
+                }
+            }
+
+            // strip playback
+            match s.mode {
+                Mode::Idle => {
+                    if now.duration_since(s.last_frame_at).as_millis() >= FRAME_MS {
+                        s.last_frame_at = now;
+                        s.idle_frame = (s.idle_frame + 1) % IDLE_FRAMES;
+                        s.frame = s.idle_frame;
+                        ui.set_frame(s.frame);
+                    }
+                }
+                Mode::Gesture {
+                    hex,
+                    started,
+                    panel_fired,
+                } => {
+                    let el = now.duration_since(started).as_millis();
+                    s.frame = ((el / FRAME_MS) as i32).min(GUN_FRAMES - 1);
                     ui.set_frame(s.frame);
+                    if s.frame >= GUN_FIRE_FRAME && !panel_fired {
+                        s.mode = Mode::Gesture {
+                            hex,
+                            started,
+                            panel_fired: true,
+                        };
+                        open_panel(&ui, &mut s, hex, &mcp);
+                    }
+                    if el > GUN_FRAMES as u128 * FRAME_MS + 250 {
+                        s.mode = Mode::Idle;
+                        s.look = 0.0;
+                        s.look_stop = LOOK_IDLE;
+                        ui.set_strip(strips.idle.clone());
+                        ui.set_strip_rows(8);
+                    }
                 }
             }
-            Mode::Gesture { hex, started, panel_fired } => {
-                let el = now.duration_since(started).as_millis();
-                s.frame = ((el / FRAME_MS) as i32).min(GUN_FRAMES - 1);
-                ui.set_frame(s.frame);
-                if s.frame >= GUN_FIRE_FRAME && !panel_fired {
-                    s.mode = Mode::Gesture { hex, started, panel_fired: true };
-                    open_panel(&ui, &mut s, hex, &mcp);
-                }
-                if el > GUN_FRAMES as u128 * FRAME_MS + 250 {
-                    s.mode = Mode::Idle;
-                    s.look = 0.0;
-                    s.look_stop = LOOK_IDLE;
-                    ui.set_strip(strips.idle.clone());
-                    ui.set_strip_rows(8);
-                }
-            }
-        }
 
-        // replies
-        let mut i = 0;
-        while i < s.pending.len() {
-            let got = match s.pending[i].rx.try_recv() {
-                Ok(r) => Some(r),
-                Err(TryRecvError::Empty) => None,
-                Err(TryRecvError::Disconnected) => Some(Reply::Unreachable("ache worker stopped".into())),
-            };
-            match got {
-                Some(reply) => {
-                    let p = s.pending.remove(i);
-                    apply_reply(&ui, &mut s, &p, reply, &mcp);
+            // replies
+            let mut i = 0;
+            while i < s.pending.len() {
+                let got = match s.pending[i].rx.try_recv() {
+                    Ok(r) => Some(r),
+                    Err(TryRecvError::Empty) => None,
+                    Err(TryRecvError::Disconnected) => {
+                        Some(Reply::Unreachable("ache worker stopped".into()))
+                    }
+                };
+                match got {
+                    Some(reply) => {
+                        let p = s.pending.remove(i);
+                        apply_reply(&ui, &mut s, &p, reply, &mcp);
+                    }
+                    None => i += 1,
                 }
-                None => i += 1,
             }
-        }
 
-        // input region: her current frame's alpha + bloom + panel
-        if layer_mode {
-            let gesture = matches!(s.mode, Mode::Gesture { .. });
-            let mask = if gesture { &strips.gun_mask } else { &strips.look[s.look_stop].1 };
-            let mut rects = mask.get(s.frame as usize).cloned().unwrap_or_else(|| vec![FIGURE]);
-            if s.bloomed {
-                rects.push(BLOOM_RING);
+            // input region: her current frame's alpha + bloom + panel
+            if layer_mode {
+                let gesture = matches!(s.mode, Mode::Gesture { .. });
+                let mask = if gesture {
+                    &strips.gun_mask
+                } else {
+                    &strips.look[s.look_stop].1
+                };
+                let mut rects = mask
+                    .get(s.frame as usize)
+                    .cloned()
+                    .unwrap_or_else(|| vec![FIGURE]);
+                if s.bloomed {
+                    rects.push(BLOOM_RING);
+                }
+                if s.panel_open {
+                    rects.push(PANEL);
+                }
+                shared.set_input(rects);
             }
-            if s.panel_open {
-                rects.push(PANEL);
-            }
-            shared.set_input(rects);
-        }
-    });
+        },
+    );
 
     ui.run().expect("run");
 }
@@ -983,8 +1118,14 @@ mod tests {
         let mut s = Ui::new();
         s.reachable = Some(true);
         s.transport = Some("mock".into());
-        assert!(!s.status_line().contains("OFF"), "no reply yet: unknown, not off");
-        assert!(master_actions(None).is_empty(), "no arm button without a known state");
+        assert!(
+            !s.status_line().contains("OFF"),
+            "no reply yet: unknown, not off"
+        );
+        assert!(
+            master_actions(None).is_empty(),
+            "no arm button without a known state"
+        );
         s.armed = Some(false);
         assert!(s.status_line().ends_with("master OFF"));
         assert_eq!(master_actions(Some(false))[0].0, "Arm master");
@@ -1004,7 +1145,14 @@ mod tests {
 
     #[test]
     fn bloom_ring_covers_every_hex_at_full_bloom() {
-        let dirs = [(0.0, -1.0), (0.866, -0.5), (0.866, 0.5), (0.0, 1.0), (-0.866, 0.5), (-0.866, -0.5)];
+        let dirs = [
+            (0.0, -1.0),
+            (0.866, -0.5),
+            (0.866, 0.5),
+            (0.0, 1.0),
+            (-0.866, 0.5),
+            (-0.866, -0.5),
+        ];
         let (rx, ry, rw, rh) = BLOOM_RING;
         for (dx, dy) in dirs {
             let cx = 670.0 + dx * 154.0;
@@ -1071,7 +1219,10 @@ mod tests {
                            "effective": {"strengths": [4, 8, 8], "time_sec": 4, "toy": ""}});
         let t = fmt_output(&reply, Some(5));
         assert!(t.starts_with("ache allowed it, clamped to the ceiling."));
-        assert!(t.contains("strengths: [4,8,8]"), "server's effective values: {t}");
+        assert!(
+            t.contains("strengths: [4,8,8]"),
+            "server's effective values: {t}"
+        );
         assert!(!t.contains("12"), "the request (12) is never shown as sent");
         assert!(t.contains("after 5 s"), "watchdog window is ache's number");
         // adversarial: clamped is claimed only when ache says so
@@ -1087,7 +1238,10 @@ mod tests {
         for hex in [HEX_DEVICES, HEX_PATTERNS, HEX_STOP, HEX_POWER, HEX_PAIRING] {
             for armed in [None, Some(false), Some(true)] {
                 for (label, _) in panel_actions(hex, armed) {
-                    assert!(!label.contains("Arm") && !label.contains("Disarm"), "{hex}: {label}");
+                    assert!(
+                        !label.contains("Arm") && !label.contains("Disarm"),
+                        "{hex}: {label}"
+                    );
                 }
             }
         }
@@ -1125,7 +1279,10 @@ mod tests {
         // adversarial: a reply without a code says so, it is not dressed up
         let t = fmt_qr(&json!({"qr": {}}));
         assert!(t.contains("carried no QR code") && !t.contains("Code:"));
-        assert_eq!(panel_actions(HEX_PAIRING, Some(true)), vec![("Request QR code", false)]);
+        assert_eq!(
+            panel_actions(HEX_PAIRING, Some(true)),
+            vec![("Request QR code", false)]
+        );
     }
 
     #[test]
@@ -1143,7 +1300,8 @@ mod tests {
 
     #[test]
     fn power_panel_shows_aches_ceiling_and_aches_sent_strength() {
-        assert!(power_intro(Some(8)).contains("Intensity ceiling: 8 (set in ache's config, enforced by ache)"));
+        assert!(power_intro(Some(8))
+            .contains("Intensity ceiling: 8 (set in ache's config, enforced by ache)"));
         // adversarial: an unreported ceiling is not guessed
         let t = power_intro(None);
         assert!(t.contains("not reported yet") && !t.contains("20"));
@@ -1162,10 +1320,20 @@ mod tests {
             Some("Nothing's connected — I'm just the messenger."),
             "DESIGN §5 canon line, verbatim"
         );
-        assert_ne!(lana_line(HEX_DEVICES, Some("mock"), Some(true)), lana_line(HEX_DEVICES, Some("real"), Some(true)));
+        assert_ne!(
+            lana_line(HEX_DEVICES, Some("mock"), Some(true)),
+            lana_line(HEX_DEVICES, Some("real"), Some(true))
+        );
         // adversarial: never on STOP, never when ache is unreachable, never
         // before ache reported a transport
-        let hexes = [HEX_STATUS, HEX_DEVICES, HEX_PATTERNS, HEX_STOP, HEX_POWER, HEX_PAIRING];
+        let hexes = [
+            HEX_STATUS,
+            HEX_DEVICES,
+            HEX_PATTERNS,
+            HEX_STOP,
+            HEX_POWER,
+            HEX_PAIRING,
+        ];
         assert_eq!(lana_line(HEX_STOP, Some("mock"), Some(true)), None);
         for hex in hexes {
             assert_eq!(lana_line(hex, Some("mock"), Some(false)), None);
@@ -1176,7 +1344,17 @@ mod tests {
             for t in [Some("mock"), Some("real")] {
                 if let Some(line) = lana_line(hex, t, Some(true)) {
                     let l = line.to_lowercase();
-                    for word in ["stop", "armed", "arm ", "off", "ceiling", "refus", "unreachable", "safe", "watchdog"] {
+                    for word in [
+                        "stop",
+                        "armed",
+                        "arm ",
+                        "off",
+                        "ceiling",
+                        "refus",
+                        "unreachable",
+                        "safe",
+                        "watchdog",
+                    ] {
                         assert!(!l.contains(word), "{line:?} carries {word:?}");
                     }
                 }

@@ -189,8 +189,15 @@ impl Conn {
         Ok(match self.request("tools/call", params)? {
             Ok(result) => classify(&result),
             Err(e) => Reply::Refused {
-                code: e.get("code").map(|c| format!("rpc {c}")).unwrap_or_else(|| "rpc error".into()),
-                message: e.get("message").and_then(Value::as_str).map(str::to_string).unwrap_or_else(|| e.to_string()),
+                code: e
+                    .get("code")
+                    .map(|c| format!("rpc {c}"))
+                    .unwrap_or_else(|| "rpc error".into()),
+                message: e
+                    .get("message")
+                    .and_then(Value::as_str)
+                    .map(str::to_string)
+                    .unwrap_or_else(|| e.to_string()),
             },
         })
     }
@@ -268,12 +275,16 @@ pub(crate) mod tests {
     /// The real ache server binary (the lane's named verifier).
     pub fn ache() -> String {
         std::env::var("ACHE_SERVER").unwrap_or_else(|_| {
-            format!("{}/.GH/NTRanch/ache/mcp/target/debug/ache", std::env::var("HOME").unwrap())
+            format!(
+                "{}/.GH/NTRanch/ache/mcp/target/debug/ache",
+                std::env::var("HOME").unwrap()
+            )
         })
     }
 
     pub fn wait(rx: Receiver<Reply>) -> Reply {
-        rx.recv_timeout(Duration::from_secs(15)).expect("reply within 15 s")
+        rx.recv_timeout(Duration::from_secs(15))
+            .expect("reply within 15 s")
     }
 
     fn tool_result(payload: Value, is_error: bool) -> Value {
@@ -284,17 +295,26 @@ pub(crate) mod tests {
     fn classify_data_and_refusal_are_distinct() {
         let ok = tool_result(json!({"armed": false}), false);
         assert_eq!(classify(&ok), Reply::Data(json!({"armed": false})));
-        let refused = tool_result(json!({"error": {"code": "not_armed", "message": "arm first"}}), true);
+        let refused = tool_result(
+            json!({"error": {"code": "not_armed", "message": "arm first"}}),
+            true,
+        );
         assert_eq!(
             classify(&refused),
-            Reply::Refused { code: "not_armed".into(), message: "arm first".into() }
+            Reply::Refused {
+                code: "not_armed".into(),
+                message: "arm first".into()
+            }
         );
     }
 
     #[test]
     fn classify_never_turns_garbage_into_data() {
         // adversarial: a result with no content is not data
-        assert!(matches!(classify(&json!({"weird": 1})), Reply::Unreachable(_)));
+        assert!(matches!(
+            classify(&json!({"weird": 1})),
+            Reply::Unreachable(_)
+        ));
         // adversarial: isError without an error object still refuses
         let bare = tool_result(json!({"x": 1}), true);
         assert!(matches!(classify(&bare), Reply::Refused { .. }));
@@ -316,20 +336,35 @@ pub(crate) mod tests {
     fn control_unreachable_server_yields_no_data() {
         // planted failure: the spike's positive control, re-run
         let h = McpHandle::spawn("/bin/false".into());
-        assert!(matches!(wait(h.call("lovense_status", json!({}))), Reply::Unreachable(_)));
+        assert!(matches!(
+            wait(h.call("lovense_status", json!({}))),
+            Reply::Unreachable(_)
+        ));
         let h = McpHandle::spawn("/nonexistent/ache".into());
-        assert!(matches!(wait(h.call("lovense_status", json!({}))), Reply::Unreachable(_)));
+        assert!(matches!(
+            wait(h.call("lovense_status", json!({}))),
+            Reply::Unreachable(_)
+        ));
     }
 
     #[test]
     fn live_arm_then_stop_latches_master_off() {
         let h = McpHandle::spawn(ache());
-        let Reply::Data(a) = wait(h.call("lovense_arm", json!({}))) else { panic!("arm") };
+        let Reply::Data(a) = wait(h.call("lovense_arm", json!({}))) else {
+            panic!("arm")
+        };
         assert_eq!(a["armed"], true);
-        let Reply::Data(s) = wait(h.stop()) else { panic!("stop") };
+        let Reply::Data(s) = wait(h.stop()) else {
+            panic!("stop")
+        };
         assert_eq!(s["armed"], false);
-        let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else { panic!("status") };
-        assert_eq!(st["armed"], false, "stop latches the master off; nothing re-arms");
+        let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else {
+            panic!("status")
+        };
+        assert_eq!(
+            st["armed"], false,
+            "stop latches the master off; nothing re-arms"
+        );
     }
 
     // ---- T2 Patterns: live against ache (mock transport) ----
@@ -339,31 +374,54 @@ pub(crate) mod tests {
         // control: master off by default -> ache's decide() denies; nothing ran
         let h = McpHandle::spawn(ache());
         let r = wait(h.call("lovense_preset", json!({"name": "pulse", "time_sec": 4})));
-        assert!(matches!(r, Reply::Refused { .. }), "disarmed preset must be refused, got {r:?}");
-        let r = wait(h.call("lovense_pattern", json!({"interval_ms": 400, "strengths": [4, 8], "time_sec": 4})));
-        assert!(matches!(r, Reply::Refused { .. }), "disarmed pattern must be refused, got {r:?}");
-        let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else { panic!("status") };
+        assert!(
+            matches!(r, Reply::Refused { .. }),
+            "disarmed preset must be refused, got {r:?}"
+        );
+        let r = wait(h.call(
+            "lovense_pattern",
+            json!({"interval_ms": 400, "strengths": [4, 8], "time_sec": 4}),
+        ));
+        assert!(
+            matches!(r, Reply::Refused { .. }),
+            "disarmed pattern must be refused, got {r:?}"
+        );
+        let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else {
+            panic!("status")
+        };
         assert_eq!(st["output_active"], false, "a refusal starts no output");
     }
 
     #[test]
     fn live_armed_preset_and_pattern_return_the_servers_effective_values() {
         let h = McpHandle::spawn(ache());
-        let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else { panic!("arm") };
-        let Reply::Data(p) = wait(h.call("lovense_preset", json!({"name": "wave", "time_sec": 4}))) else {
+        let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else {
+            panic!("arm")
+        };
+        let Reply::Data(p) = wait(h.call("lovense_preset", json!({"name": "wave", "time_sec": 4})))
+        else {
             panic!("preset")
         };
         assert_eq!(p["gate"]["decision"], "allow");
         assert_eq!(p["effective"]["name"], "wave");
-        let Reply::Data(q) = wait(h.call("lovense_pattern", json!({"interval_ms": 400, "strengths": [4, 8, 12, 8, 4], "time_sec": 4})))
-        else {
+        let Reply::Data(q) = wait(h.call(
+            "lovense_pattern",
+            json!({"interval_ms": 400, "strengths": [4, 8, 12, 8, 4], "time_sec": 4}),
+        )) else {
             panic!("pattern")
         };
         assert_eq!(q["gate"]["decision"], "allow");
         assert_eq!(q["effective"]["strengths"], json!([4, 8, 12, 8, 4]));
-        let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else { panic!("status") };
-        assert_eq!(st["output_active"], true, "the server reports the run it started");
-        let Reply::Data(_) = wait(h.stop()) else { panic!("stop") };
+        let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else {
+            panic!("status")
+        };
+        assert_eq!(
+            st["output_active"], true,
+            "the server reports the run it started"
+        );
+        let Reply::Data(_) = wait(h.stop()) else {
+            panic!("stop")
+        };
     }
 
     #[test]
@@ -372,11 +430,21 @@ pub(crate) mod tests {
         // "unreachable" and drop the connection, silently swapping in a
         // fresh disarmed server. It is ache answering: a refusal.
         let h = McpHandle::spawn(ache());
-        let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else { panic!("arm") };
-        let r = wait(h.call("lovense_preset", json!({"name": "pulse", "time_sec": 4, "bogus": 1})));
+        let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else {
+            panic!("arm")
+        };
+        let r = wait(h.call(
+            "lovense_preset",
+            json!({"name": "pulse", "time_sec": 4, "bogus": 1}),
+        ));
         assert!(matches!(r, Reply::Refused { .. }), "got {r:?}");
-        let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else { panic!("status") };
-        assert_eq!(st["armed"], true, "same server: still armed, not a fresh one");
+        let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else {
+            panic!("status")
+        };
+        assert_eq!(
+            st["armed"], true,
+            "same server: still armed, not a fresh one"
+        );
         let r = wait(h.stop());
         assert!(matches!(r, Reply::Data(_)), "stop: {r:?}");
     }
@@ -385,10 +453,17 @@ pub(crate) mod tests {
     fn live_unknown_preset_is_refused_not_guessed() {
         // adversarial: a name outside ache's built-in list never becomes output
         let h = McpHandle::spawn(ache());
-        let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else { panic!("arm") };
+        let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else {
+            panic!("arm")
+        };
         let r = wait(h.call("lovense_preset", json!({"name": "surprise", "time_sec": 4})));
-        assert!(!matches!(r, Reply::Data(_)), "unknown preset must not run, got {r:?}");
-        let Reply::Data(_) = wait(h.stop()) else { panic!("stop") };
+        assert!(
+            !matches!(r, Reply::Data(_)),
+            "unknown preset must not run, got {r:?}"
+        );
+        let Reply::Data(_) = wait(h.stop()) else {
+            panic!("stop")
+        };
     }
 
     // ---- T3 Pairing: live against ache (mock: Server API provider disabled) ----
@@ -396,9 +471,14 @@ pub(crate) mod tests {
     #[test]
     fn live_pairing_status_reports_presence_only() {
         let h = McpHandle::spawn(ache());
-        let Reply::Data(p) = wait(h.call("ache_pairing", json!({"action": "status"}))) else { panic!("pairing") };
+        let Reply::Data(p) = wait(h.call("ache_pairing", json!({"action": "status"}))) else {
+            panic!("pairing")
+        };
         assert_eq!(p["provider"], "serverapi");
-        assert_eq!(p["enabled"], false, "mock server: Server API provider disabled");
+        assert_eq!(
+            p["enabled"], false,
+            "mock server: Server API provider disabled"
+        );
         for k in ["token_present", "uid_present", "paired", "qr_issued"] {
             assert!(p[k].is_boolean(), "{k}: presence flag only, never a value");
         }
@@ -424,7 +504,15 @@ pub(crate) mod tests {
         let cfg = dir.join("ache.toml");
         std::fs::write(&cfg, format!("intensity_ceiling = {ceiling}\n")).unwrap();
         let sh = dir.join("ache.sh");
-        std::fs::write(&sh, format!("#!/bin/sh\nACHE_MCP_CONFIG='{}' exec '{}' \"$@\"\n", cfg.display(), ache())).unwrap();
+        std::fs::write(
+            &sh,
+            format!(
+                "#!/bin/sh\nACHE_MCP_CONFIG='{}' exec '{}' \"$@\"\n",
+                cfg.display(),
+                ache()
+            ),
+        )
+        .unwrap();
         std::fs::set_permissions(&sh, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
         (sh.display().to_string(), dir)
     }
@@ -432,7 +520,10 @@ pub(crate) mod tests {
     #[test]
     fn live_power_is_refused_while_disarmed() {
         let h = McpHandle::spawn(ache());
-        let r = wait(h.call("lovense_function", json!({"feature": "Vibrate", "strength": 5, "time_sec": 4})));
+        let r = wait(h.call(
+            "lovense_function",
+            json!({"feature": "Vibrate", "strength": 5, "time_sec": 4}),
+        ));
         assert!(matches!(r, Reply::Refused { .. }), "got {r:?}");
     }
 
@@ -442,17 +533,31 @@ pub(crate) mod tests {
         // companion asks for 15; the server's returned state must say 8.
         let (srv, dir) = ache_with_ceiling("ceil8", 8);
         let h = McpHandle::spawn(srv);
-        let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else { panic!("status") };
-        assert_eq!(st["intensity_ceiling"], 8, "the planted config is the one running");
-        let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else { panic!("arm") };
-        let Reply::Data(r) = wait(h.call("lovense_function", json!({"feature": "Vibrate", "strength": 15, "time_sec": 4})))
-        else {
+        let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else {
+            panic!("status")
+        };
+        assert_eq!(
+            st["intensity_ceiling"], 8,
+            "the planted config is the one running"
+        );
+        let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else {
+            panic!("arm")
+        };
+        let Reply::Data(r) = wait(h.call(
+            "lovense_function",
+            json!({"feature": "Vibrate", "strength": 15, "time_sec": 4}),
+        )) else {
             panic!("function")
         };
         assert_eq!(r["gate"]["decision"], "allow");
         assert_eq!(r["gate"]["clamped"], true);
-        assert_eq!(r["effective"]["strength"], 8, "server clamps 15 to its ceiling 8");
-        let Reply::Data(_) = wait(h.stop()) else { panic!("stop") };
+        assert_eq!(
+            r["effective"]["strength"], 8,
+            "server clamps 15 to its ceiling 8"
+        );
+        let Reply::Data(_) = wait(h.stop()) else {
+            panic!("stop")
+        };
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -462,14 +567,20 @@ pub(crate) mod tests {
         // so "clamped" in the panel can only come from the server
         let (srv, dir) = ache_with_ceiling("ceil8b", 8);
         let h = McpHandle::spawn(srv);
-        let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else { panic!("arm") };
-        let Reply::Data(r) = wait(h.call("lovense_function", json!({"feature": "Vibrate", "strength": 5, "time_sec": 4})))
-        else {
+        let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else {
+            panic!("arm")
+        };
+        let Reply::Data(r) = wait(h.call(
+            "lovense_function",
+            json!({"feature": "Vibrate", "strength": 5, "time_sec": 4}),
+        )) else {
             panic!("function")
         };
         assert_eq!(r["gate"]["clamped"], false);
         assert_eq!(r["effective"]["strength"], 5);
-        let Reply::Data(_) = wait(h.stop()) else { panic!("stop") };
+        let Reply::Data(_) = wait(h.stop()) else {
+            panic!("stop")
+        };
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -481,7 +592,8 @@ pub(crate) mod tests {
         std::fs::create_dir_all(&dir).unwrap();
         let mute = dir.join("mute.sh");
         std::fs::write(&mute, "#!/bin/sh\nexec sleep 30\n").unwrap();
-        std::fs::set_permissions(&mute, std::os::unix::fs::PermissionsExt::from_mode(0o755)).unwrap();
+        std::fs::set_permissions(&mute, std::os::unix::fs::PermissionsExt::from_mode(0o755))
+            .unwrap();
         let h = McpHandle::spawn(mute.display().to_string());
         let first = h.call("lovense_status", json!({}));
         std::thread::sleep(Duration::from_millis(200)); // worker is now blocked on `first`
