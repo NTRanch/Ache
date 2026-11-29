@@ -153,6 +153,34 @@ fn pattern_call(i: i32) -> Option<(&'static str, &'static str, Value)> {
     }
 }
 
+/// T4 Power: (button label, requested strength on ache's unified 0..=20
+/// scale). A request, not a promise: ache clamps it to its ceiling and the
+/// panel shows only what ache reports it sent.
+fn power_call(i: i32) -> Option<(&'static str, Value)> {
+    let req = |label, strength| Some((label, json!({"feature": "Vibrate", "strength": strength, "time_sec": 4})));
+    match i {
+        0 => req("Low · 5", 5),
+        1 => req("Medium · 10", 10),
+        2 => req("High · 15", 15),
+        3 => req("Full · 20", 20),
+        _ => None,
+    }
+}
+
+/// The ceiling is ache's number from its own status reply, never ours.
+fn power_intro(ceiling: Option<u64>) -> String {
+    let mut lines = vec![
+        "Each button asks ache for Vibrate at that strength for 4 s (lovense_function).".to_string(),
+        "ache clamps every request to its intensity ceiling; the result shows what ache actually sent.".into(),
+    ];
+    lines.push(match ceiling {
+        Some(c) => format!("Intensity ceiling: {c} (set in ache's config, enforced by ache)"),
+        None => "Intensity ceiling: not reported yet".into(),
+    });
+    lines.push("Output needs the master switch ARMED (Status panel). While it is OFF, ache refuses and nothing runs.".into());
+    lines.join("\n")
+}
+
 /// ache's reply to an output call, as ache reported it: the gate's
 /// decision, whether it clamped, and the effective values it sent.
 fn fmt_output(v: &Value, watchdog_secs: Option<u64>) -> String {
@@ -304,6 +332,7 @@ struct Ui {
     armed: Option<bool>,
     reachable: Option<bool>,
     watchdog_secs: Option<u64>,
+    ceiling: Option<u64>,
 }
 
 impl Ui {
@@ -330,6 +359,7 @@ impl Ui {
             armed: None,
             reachable: None,
             watchdog_secs: None,
+            ceiling: None,
         }
     }
 
@@ -452,6 +482,7 @@ fn panel_actions(hex: i32, armed: Option<bool>) -> Vec<(&'static str, bool)> {
         HEX_STATUS => master_actions(armed),
         HEX_PATTERNS => (0..5).filter_map(pattern_call).map(|(label, _, _)| (label, false)).collect(),
         HEX_PAIRING => vec![("Request QR code", false)],
+        HEX_POWER => (0..4).filter_map(power_call).map(|(label, _)| (label, false)).collect(),
         _ => vec![],
     }
 }
@@ -478,7 +509,7 @@ fn open_panel(ui: &AppWindow, s: &mut Ui, hex: i32, mcp: &McpHandle) {
             0,
             &panel_actions(HEX_PATTERNS, s.armed),
         ),
-        HEX_POWER => set_panel(ui, "Power (intensity)", "Mapped to ache tool lovense_function.\n\nNot wired yet — no call was made.", 0, &[]),
+        HEX_POWER => set_panel(ui, "Power (intensity)", &power_intro(s.ceiling), 0, &panel_actions(HEX_POWER, s.armed)),
         HEX_PAIRING => {
             set_panel(ui, "Pairing", "Asking ache…", 0, &[]);
             s.pending.push(Pending { gen, call: Call::Pairing, rx: mcp.call("ache_pairing", json!({"action": "status"})) });
@@ -516,6 +547,9 @@ fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpH
             if let Some(w) = v.get("watchdog_secs").and_then(Value::as_u64) {
                 s.watchdog_secs = Some(w);
             }
+            if let Some(c) = v.get("intensity_ceiling").and_then(Value::as_u64) {
+                s.ceiling = Some(c);
+            }
         }
         Reply::Refused { .. } => s.reachable = Some(true),
         Reply::Unreachable(_) => {
@@ -531,6 +565,14 @@ fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpH
         return;
     }
     match reply {
+        // A STOP nobody confirmed must say exactly that (safety string, plain).
+        Reply::Unreachable(e) if p.call == Call::Stop => set_panel(
+            ui,
+            "STOP not confirmed",
+            &format!("{e}\n\nache did not answer, so this STOP was NOT confirmed. The companion has no other path to any device. If a device may still be running, switch it off at the device."),
+            2,
+            &[],
+        ),
         Reply::Unreachable(e) => set_panel(
             ui,
             "ache unreachable",
@@ -591,6 +633,13 @@ fn panel_action(ui: &AppWindow, s: &mut Ui, index: i32, mcp: &McpHandle) {
         s.gen += 1;
         set_panel(ui, "Patterns", &format!("{label}: asking ache…"), 0, &[]);
         s.pending.push(Pending { gen: s.gen, call: Call::Output, rx: mcp.call(tool, args) });
+        return;
+    }
+    if s.panel_hex == HEX_POWER {
+        let Some((label, args)) = power_call(index) else { return };
+        s.gen += 1;
+        set_panel(ui, "Power (intensity)", &format!("{label}: asking ache…"), 0, &[]);
+        s.pending.push(Pending { gen: s.gen, call: Call::Output, rx: mcp.call("lovense_function", args) });
         return;
     }
     if s.panel_hex == HEX_PAIRING && index == 0 {
@@ -1038,6 +1087,33 @@ mod tests {
         let t = fmt_qr(&json!({"qr": {}}));
         assert!(t.contains("carried no QR code") && !t.contains("Code:"));
         assert_eq!(panel_actions(HEX_PAIRING, Some(true)), vec![("Request QR code", false)]);
+    }
+
+    #[test]
+    fn power_requests_are_bounded_and_on_the_unified_scale() {
+        for i in 0..4 {
+            let (_, args) = power_call(i).expect("four levels");
+            assert_eq!(args["feature"], "Vibrate");
+            assert_eq!(args["time_sec"], 4, "bounded run");
+            let st = args["strength"].as_u64().unwrap();
+            assert!(st <= 20, "requests stay on ache's unified 0..=20 scale");
+        }
+        // adversarial: out-of-range indices make no call
+        assert!(power_call(4).is_none() && power_call(-1).is_none());
+    }
+
+    #[test]
+    fn power_panel_shows_aches_ceiling_and_aches_sent_strength() {
+        assert!(power_intro(Some(8)).contains("Intensity ceiling: 8 (set in ache's config, enforced by ache)"));
+        // adversarial: an unreported ceiling is not guessed
+        let t = power_intro(None);
+        assert!(t.contains("not reported yet") && !t.contains("20"));
+        // planted shape: asked 15, ache clamped to 8 -> the panel says 8, clamped
+        let reply = json!({"gate": {"decision": "allow", "clamped": true},
+                           "effective": {"action": "Vibrate", "strength": 8, "time_sec": 4}});
+        let t = fmt_output(&reply, Some(5));
+        assert!(t.starts_with("ache allowed it, clamped to the ceiling."));
+        assert!(t.contains("strength: 8") && !t.contains("15"), "{t}");
     }
 
     #[test]
