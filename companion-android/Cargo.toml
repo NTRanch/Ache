@@ -1,0 +1,27 @@
+[package]
+name = "ache-companion-android"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# Lana Android companion — the standalone shell (Owner ruling 2026-11-28:
+# "server and Bluetooth on the phone"). Standalone crate, like companion/;
+# not a member of any ache workspace.
+#
+# Boundary law: this shell is the ONLY crate that links the ache service,
+# and its only job is to join it to the panel crate with the in-process
+# transport (ache::embedded::serve_lines — the stdio server's own session
+# path over channels). ache's library exposes no provider, gate or state
+# type, so even this shell can only act through tools/call. The panel
+# crate (panel/) holds the UI side and depends on no ache or provider
+# crate; that is checked mechanically with `cargo tree`.
+
+[dependencies]
+ache = { path = "../mcp" }
+ache-companion-panel = { path = "panel" }
+
+[dev-dependencies]
+serde_json = "1"
+
+[workspace]
+members = [".", "panel"]

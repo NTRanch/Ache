@@ -1,0 +1,13 @@
+[package]
+name = "ache-companion-panel"
+version = "0.1.0"
+edition = "2021"
+publish = false
+
+# The UI side of the Android companion. Boundary law: NO dependency on
+# ache or any provider crate (buttplug, btleplug, serialport, …) — it
+# reaches the service only through the in-process MCP transport handed
+# to it by the shell. Checked with `cargo tree -p ache-companion-panel`.
+
+[dependencies]
+serde_json = "1"
