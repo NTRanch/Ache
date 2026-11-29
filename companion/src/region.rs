@@ -102,7 +102,7 @@ mod tests {
         let bot = spans.iter().map(|r| r.1 + r.3).max().unwrap();
         // window rows 40 + 200*1.25 = 290 .. 40 + 280*1.25 = 390, band-aligned
         assert!(top <= 290 && top > 290 - BAND, "top {top}");
-        assert!(bot >= 390 && bot < 390 + BAND, "bot {bot}");
+        assert!((390..390 + BAND).contains(&bot), "bot {bot}");
         for (x, _, w, _) in &spans {
             assert_eq!(*x, 520 + 125 - PAD);
             assert_eq!(x + w, 520 + 175 + PAD);

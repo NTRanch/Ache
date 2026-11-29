@@ -252,7 +252,7 @@ impl Wl {
         };
         // wl_shm ARGB8888 is little-endian: bytes B, G, R, A, premultiplied —
         // the same premultiplication the software renderer produces.
-        for (dst, src) in canvas.chunks_exact_mut(4).zip(self.pixels.iter()) {
+        for (dst, src) in canvas.as_chunks_mut::<4>().0.iter_mut().zip(self.pixels.iter()) {
             dst[0] = src.blue;
             dst[1] = src.green;
             dst[2] = src.red;
