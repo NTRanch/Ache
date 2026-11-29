@@ -139,6 +139,45 @@ fn fmt_status(v: &Value) -> String {
     lines.join("\n")
 }
 
+/// T2 Patterns: (button label, ache tool, arguments). Runs are 4 s; the
+/// strengths are requests — ache clamps each to its ceiling.
+fn pattern_call(i: i32) -> Option<(&'static str, &'static str, Value)> {
+    let preset = |label, name| Some((label, "lovense_preset", json!({"name": name, "time_sec": 4})));
+    match i {
+        0 => preset("Pulse", "pulse"),
+        1 => preset("Wave", "wave"),
+        2 => preset("Fireworks", "fireworks"),
+        3 => preset("Earthquake", "earthquake"),
+        4 => Some(("Ramp", "lovense_pattern", json!({"interval_ms": 400, "strengths": [4, 8, 12, 8, 4], "time_sec": 4}))),
+        _ => None,
+    }
+}
+
+/// ache's reply to an output call, as ache reported it: the gate's
+/// decision, whether it clamped, and the effective values it sent.
+fn fmt_output(v: &Value, watchdog_secs: Option<u64>) -> String {
+    let clamped = v.pointer("/gate/clamped").and_then(Value::as_bool) == Some(true);
+    let mut lines = vec![match v.pointer("/gate/decision").and_then(Value::as_str) {
+        Some("allow") if clamped => "ache allowed it, clamped to the ceiling.".to_string(),
+        Some("allow") => "ache allowed it.".to_string(),
+        Some(d) => format!("ache decision: {d}"),
+        None => "ache returned no gate decision.".to_string(),
+    }];
+    if let Some(eff) = v.get("effective").and_then(Value::as_object) {
+        lines.push("Sent (as ache reports it):".into());
+        for (k, val) in eff {
+            if !val.is_null() && val != "" {
+                lines.push(format!("  · {k}: {val}"));
+            }
+        }
+    }
+    lines.push(match watchdog_secs {
+        Some(w) => format!("With no further activity, ache's watchdog stops output after {w} s and turns the master switch OFF."),
+        None => "With no further activity, ache's watchdog stops output and turns the master switch OFF.".into(),
+    });
+    lines.join("\n")
+}
+
 fn fmt_devices(v: &Value) -> String {
     match v.get("devices").and_then(Value::as_array) {
         Some(list) => {
@@ -179,6 +218,8 @@ enum Call {
     Stop,
     Arm,
     Disarm,
+    /// a device output call (patterns, power) — its reply is ache's gate verdict
+    Output,
 }
 
 struct Pending {
@@ -220,6 +261,7 @@ struct Ui {
     transport: Option<String>,
     armed: Option<bool>,
     reachable: Option<bool>,
+    watchdog_secs: Option<u64>,
 }
 
 impl Ui {
@@ -245,6 +287,7 @@ impl Ui {
             transport: None,
             armed: None,
             reachable: None,
+            watchdog_secs: None,
         }
     }
 
@@ -361,6 +404,15 @@ fn master_actions(armed: Option<bool>) -> Vec<(&'static str, bool)> {
     }
 }
 
+/// Every panel's buttons, from one place.
+fn panel_actions(hex: i32, armed: Option<bool>) -> Vec<(&'static str, bool)> {
+    match hex {
+        HEX_STATUS => master_actions(armed),
+        HEX_PATTERNS => (0..5).filter_map(pattern_call).map(|(label, _, _)| (label, false)).collect(),
+        _ => vec![],
+    }
+}
+
 fn open_panel(ui: &AppWindow, s: &mut Ui, hex: i32, mcp: &McpHandle) {
     s.panel_open = true;
     s.panel_hex = hex;
@@ -376,7 +428,13 @@ fn open_panel(ui: &AppWindow, s: &mut Ui, hex: i32, mcp: &McpHandle) {
             set_panel(ui, "Devices", "Asking ache…", 0, &[]);
             s.pending.push(Pending { gen, call: Call::Devices, rx: mcp.call("ache_devices", json!({})) });
         }
-        HEX_PATTERNS => set_panel(ui, "Patterns", "Mapped to ache tools lovense_pattern / lovense_preset.\n\nNot wired yet — no call was made.", 0, &[]),
+        HEX_PATTERNS => set_panel(
+            ui,
+            "Patterns",
+            "Each button runs for 4 s through ache's gate (lovense_preset; Ramp is lovense_pattern).\n\nOutput needs the master switch ARMED (Status panel). While it is OFF, ache refuses and nothing runs.",
+            0,
+            &panel_actions(HEX_PATTERNS, s.armed),
+        ),
         HEX_POWER => set_panel(ui, "Power (intensity)", "Mapped to ache tool lovense_function.\n\nNot wired yet — no call was made.", 0, &[]),
         HEX_PAIRING => set_panel(ui, "Pairing", "Mapped to ache tool ache_pairing.\n\nNot wired yet — no call was made.", 0, &[]),
         _ => {}
@@ -409,6 +467,9 @@ fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpH
             if let Some(a) = v.get("armed").and_then(Value::as_bool) {
                 s.armed = Some(a);
             }
+            if let Some(w) = v.get("watchdog_secs").and_then(Value::as_u64) {
+                s.watchdog_secs = Some(w);
+            }
         }
         Reply::Refused { .. } => s.reachable = Some(true),
         Reply::Unreachable(_) => {
@@ -439,9 +500,9 @@ fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpH
             &[],
         ),
         Reply::Refused { code, message } => {
+            // the panel keeps its buttons: arm, then try again
             let title = ui.get_panel_title();
-            let actions = if p.call == Call::Arm || p.call == Call::Disarm { master_actions(s.armed) } else { vec![] };
-            set_panel(ui, &title, &format!("ache refused: {code}\n{message}"), 0, &actions);
+            set_panel(ui, &title, &format!("ache refused: {code}\n{message}"), 0, &panel_actions(s.panel_hex, s.armed));
         }
         Reply::Data(v) => match p.call {
             Call::Status => set_panel(ui, "Device status", &fmt_status(&v), 0, &master_actions(s.armed)),
@@ -451,6 +512,10 @@ fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpH
                 // Show the server's whole state after the act, not our belief.
                 set_panel(ui, "Device status", "Asking ache…", 0, &[]);
                 s.pending.push(Pending { gen: s.gen, call: Call::Status, rx: mcp.call("lovense_status", json!({})) });
+            }
+            Call::Output => {
+                let title = ui.get_panel_title();
+                set_panel(ui, &title, &fmt_output(&v, s.watchdog_secs), 0, &panel_actions(s.panel_hex, s.armed));
             }
             Call::Probe => {}
         },
@@ -471,6 +536,13 @@ fn panel_action(ui: &AppWindow, s: &mut Ui, index: i32, mcp: &McpHandle) {
         s.gen += 1;
         set_panel(ui, "Device status", if call == Call::Arm { "Arming…" } else { "Disarming…" }, 0, &[]);
         s.pending.push(Pending { gen: s.gen, call, rx: mcp.call(tool, json!({})) });
+        return;
+    }
+    if s.panel_hex == HEX_PATTERNS {
+        let Some((label, tool, args)) = pattern_call(index) else { return };
+        s.gen += 1;
+        set_panel(ui, "Patterns", &format!("{label}: asking ache…"), 0, &[]);
+        s.pending.push(Pending { gen: s.gen, call: Call::Output, rx: mcp.call(tool, args) });
     }
 }
 
@@ -848,6 +920,46 @@ mod tests {
         // only real stops exist: the idle strip is the 0 stop
         assert_eq!(LOOK_STOPS[LOOK_IDLE], 0.0);
         assert_eq!(LOOK_FILES[LOOK_IDLE], "");
+    }
+
+    #[test]
+    fn output_panel_shows_what_ache_sent_not_what_was_asked() {
+        let reply = json!({"sent": true, "gate": {"decision": "allow", "clamped": true},
+                           "effective": {"strengths": [4, 8, 8], "time_sec": 4, "toy": ""}});
+        let t = fmt_output(&reply, Some(5));
+        assert!(t.starts_with("ache allowed it, clamped to the ceiling."));
+        assert!(t.contains("strengths: [4,8,8]"), "server's effective values: {t}");
+        assert!(!t.contains("12"), "the request (12) is never shown as sent");
+        assert!(t.contains("after 5 s"), "watchdog window is ache's number");
+        // adversarial: clamped is claimed only when ache says so
+        let unclamped = json!({"gate": {"decision": "allow", "clamped": false}, "effective": {}});
+        assert!(!fmt_output(&unclamped, None).contains("clamped"));
+        // adversarial: no gate object is not dressed up as an allow
+        assert!(fmt_output(&json!({}), None).starts_with("ache returned no gate decision."));
+    }
+
+    #[test]
+    fn master_switch_lives_on_the_status_panel_only() {
+        // ruling (a): no other panel carries Arm/Disarm
+        for hex in [HEX_DEVICES, HEX_PATTERNS, HEX_STOP, HEX_POWER, HEX_PAIRING] {
+            for armed in [None, Some(false), Some(true)] {
+                for (label, _) in panel_actions(hex, armed) {
+                    assert!(!label.contains("Arm") && !label.contains("Disarm"), "{hex}: {label}");
+                }
+            }
+        }
+        assert_eq!(panel_actions(HEX_PATTERNS, None).len(), 5);
+    }
+
+    #[test]
+    fn pattern_calls_are_bounded_output_tools_only() {
+        for i in 0..5 {
+            let (_, tool, args) = pattern_call(i).expect("five patterns");
+            assert!(tool == "lovense_preset" || tool == "lovense_pattern");
+            assert_eq!(args["time_sec"], 4, "bounded run");
+        }
+        // adversarial: out-of-range indices make no call at all
+        assert!(pattern_call(5).is_none() && pattern_call(-1).is_none());
     }
 
     #[test]

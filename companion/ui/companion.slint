@@ -50,7 +50,7 @@ component ActionButton inherits Rectangle {
     in property <bool> danger;
     callback clicked;
     height: 34px;
-    min-width: 96px;
+    min-width: 64px;                  // T2: five pattern buttons share one row
     border-radius: 8px;
     background: root.danger ? #a1232a : (ta.has-hover ? #39406b : #262b3d);
     border-width: 1px;
@@ -58,7 +58,7 @@ component ActionButton inherits Rectangle {
     Text {
         text: root.label;
         color: #f2f3fa;
-        font-size: 13px;
+        font-size: 12px;
         font-weight: 700;
         horizontal-alignment: center;
         vertical-alignment: center;
