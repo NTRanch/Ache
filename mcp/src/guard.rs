@@ -29,7 +29,6 @@
 //! the fleet.
 
 use std::collections::VecDeque;
-use std::io::Write as _;
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
@@ -43,8 +42,10 @@ use tokio::sync::{Notify, oneshot};
 use crate::server;
 
 /// Stdout shared between the guard's own frames and the response
-/// pump, so the two writers can never interleave mid-line.
-pub type SharedStdout = Arc<Mutex<std::io::Stdout>>;
+/// pump, so the two writers can never interleave mid-line. The stdio
+/// server writes real stdout; the embedded (in-process) session
+/// writes a line sink — the same frames either way.
+pub type SharedStdout = Arc<Mutex<dyn std::io::Write + Send>>;
 
 /// Bound on one client line, matching the WS1 fleet template. The
 /// baseline bounded lines at 1 MiB and answered -32600; see the
@@ -296,12 +297,14 @@ async fn flush_queue(
     Ok(())
 }
 
-/// Run the guard over real stdin: read client lines, forward
+/// Run the guard over the client stream (real stdin for the stdio
+/// server; the in-process pipe when embedded): read client lines, forward
 /// sequentially, answer the rest, and pump SDK responses to stdout.
 /// Returns when the client stream ends and every accepted request
 /// has been answered; `eof` fires at that same point, after the
 /// SDK's write half is shut down.
 pub async fn run(
+    client: impl AsyncRead + Unpin,
     stdout: SharedStdout,
     to_service: WriteHalf<DuplexStream>,
     from_service: ReadHalf<DuplexStream>,
@@ -313,7 +316,7 @@ pub async fn run(
         Arc::clone(&ordering),
         Arc::clone(&stdout),
     ));
-    run_loop(tokio::io::stdin(), to_service, ordering, stdout, eof).await;
+    run_loop(client, to_service, ordering, stdout, eof).await;
     pump_task.abort();
 }
 
@@ -370,7 +373,7 @@ async fn handle_line(
     bytes: Vec<u8>,
     queue: &mut VecDeque<Queued>,
     ordering: &Arc<Ordering>,
-    stdout: &Arc<Mutex<std::io::Stdout>>,
+    stdout: &SharedStdout,
     to_service: &mut WriteHalf<DuplexStream>,
 ) {
     if bytes.iter().all(|b| b.is_ascii_whitespace()) {
@@ -409,11 +412,7 @@ async fn handle_line(
 
 /// Copy SDK responses to stdout, retiring ids as they pass. Ends
 /// when the SDK side closes.
-async fn pump(
-    service: ReadHalf<DuplexStream>,
-    ordering: Arc<Ordering>,
-    stdout: Arc<Mutex<std::io::Stdout>>,
-) {
+async fn pump(service: ReadHalf<DuplexStream>, ordering: Arc<Ordering>, stdout: SharedStdout) {
     let mut lines = BufReader::new(service);
     let mut buffer = Vec::new();
     loop {
@@ -439,7 +438,7 @@ async fn wait_for_drain(ordering: &Ordering) {
 }
 
 /// Serialize one guard-answered frame to stdout.
-fn write_stdout(stdout: &Arc<Mutex<std::io::Stdout>>, frame: &Value) {
+fn write_stdout(stdout: &SharedStdout, frame: &Value) {
     let mut bytes = serde_json::to_vec(frame).unwrap_or_default();
     bytes.push(b'\n');
     let mut out = stdout.lock().unwrap();
