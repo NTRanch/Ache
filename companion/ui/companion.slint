@@ -14,6 +14,7 @@ component HexButton inherits Rectangle {
     in property <float> b;            // bloom 0..1 (animated by caller binding)
     callback chosen;
     callback hover(bool);
+    callback pointer-x(length);       // pointer x within this hex (ruling (b) look)
     width: (34 + 44 * root.b) * 1px;
     height: (34 + 44 * root.b) * 1px;
     opacity: root.b;
@@ -39,6 +40,7 @@ component HexButton inherits Rectangle {
     }
     TouchArea {
         changed has-hover => { root.hover(self.has-hover); }
+        changed mouse-x => { root.pointer-x(self.mouse-x); }
         clicked => { root.chosen(); }
     }
 }
@@ -91,6 +93,7 @@ export component AppWindow inherits Window {
     callback figure-enter;
     callback figure-exit;
     callback figure-clicked;
+    callback pointer-x(length);           // window x of the pointer over her or a hex
     callback dismiss-clicked;
     callback close-panel;
     callback panel-action(int);
@@ -142,6 +145,7 @@ export component AppWindow inherits Window {
                 changed has-hover => {
                     if (self.has-hover) { root.figure-enter(); } else { root.figure-exit(); }
                 }
+                changed mouse-x => { root.pointer-x(figure.x + self.mouse-x); }
                 clicked => { root.figure-clicked(); }
             }
         }
@@ -175,6 +179,7 @@ export component AppWindow inherits Window {
             fill-color: #3b4a8f;
             chosen => { root.hex-clicked(0); }
             hover(h) => { root.hex-hover(0, h); }
+            pointer-x(mx) => { root.pointer-x(self.x + mx); }
         }
         hex1 := HexButton {
             property <float> bb: root.bloom;
@@ -186,6 +191,7 @@ export component AppWindow inherits Window {
             fill-color: #3b4a8f;
             chosen => { root.hex-clicked(1); }
             hover(h) => { root.hex-hover(1, h); }
+            pointer-x(mx) => { root.pointer-x(self.x + mx); }
         }
         hex2 := HexButton {
             property <float> bb: root.bloom;
@@ -197,6 +203,7 @@ export component AppWindow inherits Window {
             fill-color: #5a3b8f;
             chosen => { root.hex-clicked(2); }
             hover(h) => { root.hex-hover(2, h); }
+            pointer-x(mx) => { root.pointer-x(self.x + mx); }
         }
         hex3 := HexButton {
             property <float> bb: root.bloom;
@@ -208,6 +215,7 @@ export component AppWindow inherits Window {
             fill-color: #a1232a;
             chosen => { root.hex-clicked(3); }
             hover(h) => { root.hex-hover(3, h); }
+            pointer-x(mx) => { root.pointer-x(self.x + mx); }
         }
         hex4 := HexButton {
             property <float> bb: root.bloom;
@@ -219,6 +227,7 @@ export component AppWindow inherits Window {
             fill-color: #5a3b8f;
             chosen => { root.hex-clicked(4); }
             hover(h) => { root.hex-hover(4, h); }
+            pointer-x(mx) => { root.pointer-x(self.x + mx); }
         }
         hex5 := HexButton {
             property <float> bb: root.bloom;
@@ -230,6 +239,7 @@ export component AppWindow inherits Window {
             fill-color: #2e6f6a;
             chosen => { root.hex-clicked(5); }
             hover(h) => { root.hex-hover(5, h); }
+            pointer-x(mx) => { root.pointer-x(self.x + mx); }
         }
 
         // ---- panel: pops beside her (left), at her aim side ----

@@ -45,6 +45,48 @@ const GUN_FRAMES: i32 = 48;
 const GUN_FIRE_FRAME: i32 = 21;
 const FRAME_MS: u128 = 42;
 
+// Ruling (b) pointer tracking: look.t1 (freeze 9d5c078a…) rendered at five
+// yaw stops over the idle loop; stop 0 is the idle strip itself (pixel-equal,
+// run-2 control). She shows only real renders — no tilt, warp or crossfade.
+const LOOK_STOPS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
+const LOOK_FILES: [&str; 5] = ["look-1000_strip.png", "look-0500_strip.png", "", "look+0500_strip.png", "look+1000_strip.png"];
+const LOOK_IDLE: usize = 2;
+/// Her head's window x; a pointer LOOK_SPAN px either side is full yaw. The
+/// pointer is only reported over her and the hexes (bloom x ≈ 497..843), so
+/// the outer hex centres (537 / 803) must reach the full stops.
+const HEAD_X: f32 = 670.0;
+const LOOK_SPAN: f32 = 170.0;
+/// Ease time constant toward the target (and back to idle on leave).
+const LOOK_TAU_S: f32 = 0.18;
+
+/// Where she wants to look: the pointer while she is bloomed, else straight
+/// ahead (idle). Garbage pointer input never becomes a pose.
+fn look_target(pointer_x: Option<f32>, tracking: bool) -> f32 {
+    match pointer_x {
+        Some(x) if tracking && x.is_finite() => ((x - HEAD_X) / LOOK_SPAN).clamp(-1.0, 1.0),
+        _ => 0.0,
+    }
+}
+
+/// Exponential ease: never overshoots, reaches the target in the limit.
+fn ease(cur: f32, target: f32, dt_s: f32) -> f32 {
+    let k = 1.0 - (-dt_s.max(0.0) / LOOK_TAU_S).exp();
+    cur + (target - cur) * k
+}
+
+/// Nearest rendered stop, with hysteresis so a value near a boundary does
+/// not flicker between two strips.
+fn pick_stop(look: f32, current: usize) -> usize {
+    let nearest = (0..LOOK_STOPS.len())
+        .min_by(|&a, &b| (LOOK_STOPS[a] - look).abs().total_cmp(&(LOOK_STOPS[b] - look).abs()))
+        .unwrap_or(LOOK_IDLE);
+    if nearest != current && (LOOK_STOPS[current] - look).abs() > 0.25 + 0.05 {
+        nearest
+    } else {
+        current
+    }
+}
+
 const HEX_STATUS: i32 = 0;
 const HEX_DEVICES: i32 = 1;
 const HEX_PATTERNS: i32 = 2;
@@ -169,6 +211,11 @@ struct Ui {
     idle_frame: i32,
     frame: i32,
     last_frame_at: Instant,
+    // ruling (b): pointer x (window px) and the eased look value / shown stop
+    pointer_x: Option<f32>,
+    look: f32,
+    look_stop: usize,
+    last_tick: Instant,
     // what the server last told us — never guessed
     transport: Option<String>,
     armed: Option<bool>,
@@ -191,6 +238,10 @@ impl Ui {
             idle_frame: 0,
             frame: 0,
             last_frame_at: Instant::now(),
+            pointer_x: None,
+            look: 0.0,
+            look_stop: LOOK_IDLE,
+            last_tick: Instant::now(),
             transport: None,
             armed: None,
             reachable: None,
@@ -227,8 +278,28 @@ impl Ui {
 struct Strips {
     idle: slint::Image,
     gun: slint::Image,
-    idle_mask: Vec<Vec<Rect>>,
     gun_mask: Vec<Vec<Rect>>,
+    /// One (strip, mask) per LOOK_STOPS entry; LOOK_IDLE is the idle strip.
+    look: Vec<(slint::Image, Vec<Vec<Rect>>)>,
+}
+
+/// Load the look stops. If any is missing she does not track at all (every
+/// stop is idle) and says so — a partial set would jump between poses.
+fn load_look(idle: &slint::Image, idle_mask: &[Vec<Rect>]) -> Vec<(slint::Image, Vec<Vec<Rect>>)> {
+    let mut out = Vec::new();
+    for (i, file) in LOOK_FILES.iter().enumerate() {
+        if i == LOOK_IDLE {
+            out.push((idle.clone(), idle_mask.to_vec()));
+            continue;
+        }
+        let (img, mask) = load_strip(file, IDLE_FRAMES as u32);
+        if img.size().width == 0 {
+            eprintln!("pointer tracking off: {file} missing — she stays on the idle loop");
+            return vec![(idle.clone(), idle_mask.to_vec()); LOOK_STOPS.len()];
+        }
+        out.push((img, mask));
+    }
+    out
 }
 
 fn assets_dir() -> PathBuf {
@@ -408,6 +479,8 @@ fn dismiss(ui: &AppWindow, s: &mut Ui, strips: &Strips) {
     s.panel_open = false;
     s.panel_hex = -1;
     s.mode = Mode::Idle;
+    s.look = 0.0;
+    s.look_stop = LOOK_IDLE;
     ui.set_bloom(0.0);
     ui.set_panel_open(false);
     ui.set_strip(strips.idle.clone());
@@ -449,7 +522,8 @@ fn main() {
 
     let (idle, idle_mask) = load_strip("idle_strip.png", IDLE_FRAMES as u32);
     let (gun, gun_mask) = load_strip("gun_strip.png", GUN_FRAMES as u32);
-    let strips = Rc::new(Strips { idle, gun, idle_mask, gun_mask });
+    let look = load_look(&idle, &idle_mask);
+    let strips = Rc::new(Strips { idle, gun, gun_mask, look });
     ui.set_strip(strips.idle.clone());
     ui.set_strip_rows(8);
 
@@ -473,6 +547,12 @@ fn main() {
         let st = st.clone();
         ui.on_figure_exit(move || {
             st.borrow_mut().figure_hover = false;
+        });
+    }
+    {
+        let st = st.clone();
+        ui.on_pointer_x(move |x| {
+            st.borrow_mut().pointer_x = Some(x);
         });
     }
     {
@@ -578,6 +658,22 @@ fn main() {
             dismiss(&ui, &mut s, &strips);
         }
 
+        // ruling (b): in bloom her eyes/head follow the pointer; otherwise
+        // (and on leave) she eases back to idle. Only rendered stops show.
+        let dt = now.duration_since(s.last_tick).as_secs_f32();
+        s.last_tick = now;
+        if s.mode == Mode::Idle {
+            let target = look_target(s.pointer_x, s.bloomed);
+            s.look = ease(s.look, target, dt);
+            let stop = pick_stop(s.look, s.look_stop);
+            if stop != s.look_stop {
+                // evidence marker: which real render is on screen, and why
+                eprintln!("look: stop {:+} (look {:+.2}, pointer x {:?}, bloomed {})", LOOK_STOPS[stop], s.look, s.pointer_x, s.bloomed);
+                s.look_stop = stop;
+                ui.set_strip(strips.look[stop].0.clone());
+            }
+        }
+
         // strip playback
         match s.mode {
             Mode::Idle => {
@@ -598,6 +694,8 @@ fn main() {
                 }
                 if el > GUN_FRAMES as u128 * FRAME_MS + 250 {
                     s.mode = Mode::Idle;
+                    s.look = 0.0;
+                    s.look_stop = LOOK_IDLE;
                     ui.set_strip(strips.idle.clone());
                     ui.set_strip_rows(8);
                 }
@@ -624,7 +722,7 @@ fn main() {
         // input region: her current frame's alpha + bloom + panel
         if layer_mode {
             let gesture = matches!(s.mode, Mode::Gesture { .. });
-            let mask = if gesture { &strips.gun_mask } else { &strips.idle_mask };
+            let mask = if gesture { &strips.gun_mask } else { &strips.look[s.look_stop].1 };
             let mut rects = mask.get(s.frame as usize).cloned().unwrap_or_else(|| vec![FIGURE]);
             if s.bloomed {
                 rects.push(BLOOM_RING);
@@ -699,6 +797,57 @@ mod tests {
             assert!(cx - 39.0 >= rx as f64 && cx + 39.0 <= (rx + rw) as f64);
             assert!(cy - 39.0 >= ry as f64 && cy + 39.0 <= (ry + rh) as f64);
         }
+    }
+
+    #[test]
+    fn look_follows_the_pointer_side_only_in_bloom() {
+        // validation: left of her head -> negative stop (screen-left, judged on
+        // look/test/sheet_f0000.png), right -> positive, far -> clamped full
+        assert!(look_target(Some(HEAD_X - 100.0), true) < 0.0);
+        assert!(look_target(Some(HEAD_X + 100.0), true) > 0.0);
+        assert_eq!(look_target(Some(0.0), true), -1.0);
+        assert_eq!(look_target(Some(5000.0), true), 1.0);
+        // the side hexes (Pairing/Power left at x 537, Devices/Patterns right
+        // at 803) reach the full ±1 renders
+        assert_eq!(pick_stop(look_target(Some(537.0), true), LOOK_IDLE), 0);
+        assert_eq!(pick_stop(look_target(Some(803.0), true), LOOK_IDLE), 4);
+        // adversarial: not bloomed -> idle even with a pointer; no pointer -> idle
+        assert_eq!(look_target(Some(0.0), false), 0.0);
+        assert_eq!(look_target(None, true), 0.0);
+        // adversarial: garbage pointer input never becomes a pose
+        assert_eq!(look_target(Some(f32::NAN), true), 0.0);
+        assert_eq!(look_target(Some(f32::INFINITY), true), 0.0);
+    }
+
+    #[test]
+    fn look_eases_back_to_idle_without_overshoot() {
+        let mut v = 1.0;
+        let mut prev = v;
+        for _ in 0..60 {
+            v = ease(v, 0.0, 0.033);
+            assert!(v >= 0.0 && v <= prev, "monotone, never past idle");
+            prev = v;
+        }
+        assert!(v < 0.01, "back at idle within 2 s, got {v}");
+        // adversarial: a clock that ran backwards does not move her
+        assert_eq!(ease(0.4, 1.0, -1.0), 0.4);
+        // adversarial: a huge stall lands on the target, not beyond it
+        assert!((ease(0.0, -1.0, 100.0) + 1.0).abs() < 1e-6);
+    }
+
+    #[test]
+    fn look_stop_picks_nearest_render_with_hysteresis() {
+        assert_eq!(pick_stop(0.0, LOOK_IDLE), LOOK_IDLE);
+        assert_eq!(pick_stop(-1.0, LOOK_IDLE), 0);
+        assert_eq!(pick_stop(1.0, LOOK_IDLE), 4);
+        assert_eq!(pick_stop(0.45, LOOK_IDLE), 3);
+        // adversarial: hovering just past the 0.25 boundary does not flicker
+        assert_eq!(pick_stop(0.27, LOOK_IDLE), LOOK_IDLE);
+        assert_eq!(pick_stop(0.23, 3), 3);
+        assert_eq!(pick_stop(0.31, LOOK_IDLE), 3);
+        // only real stops exist: the idle strip is the 0 stop
+        assert_eq!(LOOK_STOPS[LOOK_IDLE], 0.0);
+        assert_eq!(LOOK_FILES[LOOK_IDLE], "");
     }
 
     #[test]
