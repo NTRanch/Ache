@@ -83,6 +83,7 @@ export component AppWindow inherits Window {
     in property <bool> panel-open: false;
     in property <string> panel-title: "";
     in property <string> panel-body: "";
+    in property <string> panel-voice: "";  // T5: her line, UI copy (never data, never safety)
     in property <int> panel-kind: 0;       // 0 normal, 1 stop, 2 error
     in property <[PanelAction]> panel-actions: [];
     in property <string> footer: "";
@@ -289,6 +290,21 @@ export component AppWindow inherits Window {
                 Rectangle {
                     height: 1px;
                     background: #39406b;
+                }
+                if root.panel-voice != "": VerticalLayout {
+                    spacing: 2px;
+                    Text {
+                        text: "“" + root.panel-voice + "”";
+                        color: #cbb6ff;
+                        font-size: 13.5px;
+                        font-italic: true;
+                        wrap: word-wrap;
+                    }
+                    Text {
+                        text: "— Lana · UI copy, not device data";
+                        color: #7d84a0;
+                        font-size: 10.5px;
+                    }
                 }
                 Text {
                     text: root.panel-body;

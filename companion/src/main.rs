@@ -454,7 +454,34 @@ fn load_strip(name: &str, frames: u32) -> (slint::Image, Vec<Vec<Rect>>) {
     (img, mask)
 }
 
+/// T5 (ruling (e)): one line of hers per panel, chosen by rule from what
+/// ache reported, shown apart from the body and labelled as UI copy. Never
+/// when ache is unreachable; never carries a safety fact (master state,
+/// STOP, ceiling, refusal) — those stay in the plain body.
+fn lana_line(hex: i32, transport: Option<&str>, reachable: Option<bool>) -> Option<&'static str> {
+    if reachable == Some(false) {
+        return None;
+    }
+    match (hex, transport) {
+        (HEX_STATUS, Some("mock")) => Some("Nothing's connected — I'm just the messenger."), // DESIGN §5, verbatim
+        (HEX_STATUS, Some(_)) => Some("Real wire this time. Still just the messenger."),
+        (HEX_DEVICES, Some("mock")) => Some("All fixtures. Nobody's actually here."),
+        (HEX_DEVICES, Some(_)) => Some("These ones are real. Treat them kindly."),
+        (HEX_PATTERNS, Some(_)) => Some("Pick a rhythm. I'll pass it along."),
+        (HEX_POWER, Some(_)) => Some("You ask, ache decides. I just point."),
+        (HEX_PAIRING, Some(_)) => Some("Pairing finishes on your phone. I only fetch the invite."),
+        _ => None,
+    }
+}
+
+fn set_voice(ui: &AppWindow, s: &Ui, hex: i32) {
+    ui.set_panel_voice(lana_line(hex, s.transport.as_deref(), s.reachable).unwrap_or("").into());
+}
+
+/// Every panel change clears her line first: a safety panel can never
+/// inherit one. Only the set_voice() call sites add it back.
 fn set_panel(ui: &AppWindow, title: &str, body: &str, kind: i32, actions: &[(&str, bool)]) {
+    ui.set_panel_voice("".into());
     ui.set_panel_title(title.into());
     ui.set_panel_body(body.into());
     ui.set_panel_kind(kind);
@@ -515,6 +542,9 @@ fn open_panel(ui: &AppWindow, s: &mut Ui, hex: i32, mcp: &McpHandle) {
             s.pending.push(Pending { gen, call: Call::Pairing, rx: mcp.call("ache_pairing", json!({"action": "status"})) });
         }
         _ => {}
+    }
+    if hex == HEX_PATTERNS || hex == HEX_POWER {
+        set_voice(ui, s, hex); // intro panels: no call, her line goes with the intro
     }
     ui.set_footer(s.footer().into());
 }
@@ -593,16 +623,25 @@ fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpH
             set_panel(ui, &title, &format!("ache refused: {code}\n{message}"), 0, &panel_actions(s.panel_hex, s.armed));
         }
         Reply::Data(v) => match p.call {
-            Call::Status => set_panel(ui, "Device status", &fmt_status(&v), 0, &master_actions(s.armed)),
-            Call::Devices => set_panel(ui, "Devices", &fmt_devices(&v), 0, &[]),
+            Call::Status => {
+                set_panel(ui, "Device status", &fmt_status(&v), 0, &master_actions(s.armed));
+                set_voice(ui, s, HEX_STATUS);
+            }
+            Call::Devices => {
+                set_panel(ui, "Devices", &fmt_devices(&v), 0, &[]);
+                set_voice(ui, s, HEX_DEVICES);
+            }
             Call::Stop => set_panel(ui, "STOP", &fmt_stop(&v), 1, &[]),
             Call::Arm | Call::Disarm => {
                 // Show the server's whole state after the act, not our belief.
                 set_panel(ui, "Device status", "Asking ache…", 0, &[]);
                 s.pending.push(Pending { gen: s.gen, call: Call::Status, rx: mcp.call("lovense_status", json!({})) });
             }
-            Call::Pairing => set_panel(ui, "Pairing", &fmt_pairing(&v), 0, &panel_actions(HEX_PAIRING, s.armed)),
-            Call::Qr => set_panel(ui, "Pairing", &fmt_qr(&v), 0, &panel_actions(HEX_PAIRING, s.armed)),
+            Call::Pairing | Call::Qr => {
+                let body = if p.call == Call::Qr { fmt_qr(&v) } else { fmt_pairing(&v) };
+                set_panel(ui, "Pairing", &body, 0, &panel_actions(HEX_PAIRING, s.armed));
+                set_voice(ui, s, HEX_PAIRING);
+            }
             Call::Output => {
                 let title = ui.get_panel_title();
                 set_panel(ui, &title, &fmt_output(&v, s.watchdog_secs), 0, &panel_actions(s.panel_hex, s.armed));
@@ -1114,6 +1153,35 @@ mod tests {
         let t = fmt_output(&reply, Some(5));
         assert!(t.starts_with("ache allowed it, clamped to the ceiling."));
         assert!(t.contains("strength: 8") && !t.contains("15"), "{t}");
+    }
+
+    #[test]
+    fn her_line_is_chosen_by_rule_and_kept_off_safety_surfaces() {
+        assert_eq!(
+            lana_line(HEX_STATUS, Some("mock"), Some(true)),
+            Some("Nothing's connected — I'm just the messenger."),
+            "DESIGN §5 canon line, verbatim"
+        );
+        assert_ne!(lana_line(HEX_DEVICES, Some("mock"), Some(true)), lana_line(HEX_DEVICES, Some("real"), Some(true)));
+        // adversarial: never on STOP, never when ache is unreachable, never
+        // before ache reported a transport
+        let hexes = [HEX_STATUS, HEX_DEVICES, HEX_PATTERNS, HEX_STOP, HEX_POWER, HEX_PAIRING];
+        assert_eq!(lana_line(HEX_STOP, Some("mock"), Some(true)), None);
+        for hex in hexes {
+            assert_eq!(lana_line(hex, Some("mock"), Some(false)), None);
+            assert_eq!(lana_line(hex, None, None), None);
+        }
+        // adversarial: her lines carry no safety fact (ruling (e) fence)
+        for hex in hexes {
+            for t in [Some("mock"), Some("real")] {
+                if let Some(line) = lana_line(hex, t, Some(true)) {
+                    let l = line.to_lowercase();
+                    for word in ["stop", "armed", "arm ", "off", "ceiling", "refus", "unreachable", "safe", "watchdog"] {
+                        assert!(!l.contains(word), "{line:?} carries {word:?}");
+                    }
+                }
+            }
+        }
     }
 
     #[test]

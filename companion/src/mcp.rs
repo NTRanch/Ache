@@ -377,7 +377,8 @@ pub(crate) mod tests {
         assert!(matches!(r, Reply::Refused { .. }), "got {r:?}");
         let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else { panic!("status") };
         assert_eq!(st["armed"], true, "same server: still armed, not a fresh one");
-        let Reply::Data(_) = wait(h.stop()) else { panic!("stop") };
+        let r = wait(h.stop());
+        assert!(matches!(r, Reply::Data(_)), "stop: {r:?}");
     }
 
     #[test]
