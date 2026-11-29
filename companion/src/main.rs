@@ -5,7 +5,7 @@
 //! click -> GESTURE (finger-gun) -> PANEL beside her. Hover alone never
 //! triggers a device action. Every action is an MCP `tools/call` to the
 //! real ache server over stdio (src/mcp.rs), so ache's decide() gate,
-//! master switch, ceiling clamp, watchdog and synchronous stop apply
+//! master switch, ceiling refusal, watchdog and synchronous stop apply
 //! unchanged — this crate links no ache code and can route around nothing.
 //!
 //! Window layer (Owner ruling (c)): a wlr layer-shell surface when the
@@ -157,7 +157,7 @@ fn fmt_status(v: &Value) -> String {
 }
 
 /// T2 Patterns: (button label, ache tool, arguments). Runs are 4 s; the
-/// strengths are requests — ache clamps each to its ceiling.
+/// strengths are requests — ache refuses any above its ceiling.
 fn pattern_call(i: i32) -> Option<(&'static str, &'static str, Value)> {
     let preset = |label, name| {
         Some((
@@ -181,8 +181,8 @@ fn pattern_call(i: i32) -> Option<(&'static str, &'static str, Value)> {
 }
 
 /// T4 Power: (button label, requested strength on ache's unified 0..=20
-/// scale). A request, not a promise: ache clamps it to its ceiling and the
-/// panel shows only what ache reports it sent.
+/// scale). A request, not a promise: ache refuses any request above its
+/// ceiling, and the panel shows only what ache reports it sent.
 fn power_call(i: i32) -> Option<(&'static str, Value)> {
     let req = |label, strength| {
         Some((
@@ -203,7 +203,7 @@ fn power_call(i: i32) -> Option<(&'static str, Value)> {
 fn power_intro(ceiling: Option<u64>) -> String {
     let mut lines = vec![
         "Each button asks ache for Vibrate at that strength for 4 s (lovense_function).".to_string(),
-        "ache clamps every request to its intensity ceiling; the result shows what ache actually sent.".into(),
+        "ache refuses any request above its intensity ceiling; within it, a request is clamped to the target's range. The result shows what ache actually sent.".into(),
     ];
     lines.push(match ceiling {
         Some(c) => format!("Intensity ceiling: {c} (set in ache's config, enforced by ache)"),
@@ -218,7 +218,7 @@ fn power_intro(ceiling: Option<u64>) -> String {
 fn fmt_output(v: &Value, watchdog_secs: Option<u64>) -> String {
     let clamped = v.pointer("/gate/clamped").and_then(Value::as_bool) == Some(true);
     let mut lines = vec![match v.pointer("/gate/decision").and_then(Value::as_str) {
-        Some("allow") if clamped => "ache allowed it, clamped to the ceiling.".to_string(),
+        Some("allow") if clamped => "ache allowed it, clamped to the target's range.".to_string(),
         Some("allow") => "ache allowed it.".to_string(),
         Some(d) => format!("ache decision: {d}"),
         None => "ache returned no gate decision.".to_string(),
@@ -1218,7 +1218,7 @@ mod tests {
         let reply = json!({"sent": true, "gate": {"decision": "allow", "clamped": true},
                            "effective": {"strengths": [4, 8, 8], "time_sec": 4, "toy": ""}});
         let t = fmt_output(&reply, Some(5));
-        assert!(t.starts_with("ache allowed it, clamped to the ceiling."));
+        assert!(t.starts_with("ache allowed it, clamped to the target's range."));
         assert!(
             t.contains("strengths: [4,8,8]"),
             "server's effective values: {t}"
@@ -1305,11 +1305,12 @@ mod tests {
         // adversarial: an unreported ceiling is not guessed
         let t = power_intro(None);
         assert!(t.contains("not reported yet") && !t.contains("20"));
-        // planted shape: asked 15, ache clamped to 8 -> the panel says 8, clamped
+        // planted shape: asked 15, the target's range clamped it to 8
+        // -> the panel says 8, clamped
         let reply = json!({"gate": {"decision": "allow", "clamped": true},
                            "effective": {"action": "Vibrate", "strength": 8, "time_sec": 4}});
         let t = fmt_output(&reply, Some(5));
-        assert!(t.starts_with("ache allowed it, clamped to the ceiling."));
+        assert!(t.starts_with("ache allowed it, clamped to the target's range."));
         assert!(t.contains("strength: 8") && !t.contains("15"), "{t}");
     }
 

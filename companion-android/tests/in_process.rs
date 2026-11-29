@@ -101,9 +101,11 @@ fn g2_status_names_the_mock_transport() {
 }
 
 #[test]
-fn g4_planted_over_ceiling_request_is_clamped_by_decide() {
-    // desktop pattern: ceiling 8 in ache's config; ask for 15; the
-    // server's returned state must say 8 and report the clamp.
+fn g4_planted_over_ceiling_request_is_refused_by_decide() {
+    // The G4 adversarial case under the Owner ruling 2026-11-29:
+    // ceiling 8 in ache's config; armed; ask for 15 — decide() refuses
+    // outright (fail-closed), and nothing actuates: no execution at
+    // the ceiling, and the server reports no active output after.
     let h = McpHandle::spawn(connector(Some("intensity_ceiling = 8\n".into())));
     let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else {
         panic!("status")
@@ -112,15 +114,21 @@ fn g4_planted_over_ceiling_request_is_clamped_by_decide() {
     let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else {
         panic!("arm")
     };
-    let Reply::Data(r) = wait(h.call(
+    let r = wait(h.call(
         "lovense_function",
         json!({"feature": "Vibrate", "strength": 15, "time_sec": 4}),
-    )) else {
-        panic!("function")
+    ));
+    let Reply::Refused { code, .. } = r else {
+        panic!("an over-ceiling request must be refused, got {r:?}")
     };
-    assert_eq!(r["gate"]["decision"], "allow");
-    assert_eq!(r["gate"]["clamped"], true);
-    assert_eq!(r["effective"]["strength"], 8, "decide() clamps 15 to 8");
+    assert_eq!(code, "over_ceiling");
+    let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else {
+        panic!("status")
+    };
+    assert_eq!(
+        st["output_active"], false,
+        "a refused request actuates nothing"
+    );
     let Reply::Data(s) = wait(h.stop()) else {
         panic!("stop")
     };

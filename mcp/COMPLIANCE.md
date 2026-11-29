@@ -53,11 +53,13 @@ tokens (cl100k_base) against the fleet 2,500 cap.
   Providers execute only gate-approved plans and never see
   raw intents. A deny is final; no tool schema carries an
   override parameter.
-- **Ceiling clamped in code** (default 20, config
-  `intensity_ceiling` 0..=20), on a function strength and on
-  each value inside a pattern; a target's own narrower
-  range clamps further (e.g. a Buttplug device's reported
-  range). Results report the effective values sent.
+- **Ceiling enforced in code** (default 20, config
+  `intensity_ceiling` 0..=20): a function strength, or any
+  value inside a pattern, above the ceiling is refused
+  outright and nothing is sent; within the ceiling a
+  target's own narrower range clamps further (e.g. a
+  Buttplug device's reported range). Results report the
+  effective values sent.
 - **Synchronous stop.** `lovense_stop` zeroes every device
   on both providers before it answers and latches the
   master off. It is callable in any state and is never

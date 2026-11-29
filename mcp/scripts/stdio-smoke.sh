@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Scripted stdio smoke for ache over the mock transport: one full
 # modern-era session — discovery, a denied output while disarmed,
-# arm, an over-ceiling function (clamped on the wire), pattern,
+# arm, an over-ceiling function (refused outright), pattern,
 # preset, stop.
 # Usage: scripts/stdio-smoke.sh <path-to-ache>
 # Prints the request/response transcript; exits non-zero on any failed check.
@@ -60,8 +60,7 @@ assert err is True and denied["error"]["code"] == "not_armed", denied
 armed, err = payload(lines[5])
 assert err is False and armed["armed"] is True, armed
 ran, err = payload(lines[6])
-assert err is False and ran["effective"]["strength"] == 20 and ran["gate"]["clamped"] is True, ran
-assert ran["command"]["action"] == "Vibrate:20", ran
+assert err is True and ran["error"]["code"] == "over_ceiling", ran
 pattern, err = payload(lines[7])
 assert err is False and pattern["command"]["rule"] == "V:1;F:v;S:500#", pattern
 preset, err = payload(lines[8])
@@ -70,5 +69,5 @@ stopped, err = payload(lines[9])
 assert err is False and stopped["stop_sent"] is True, stopped
 final, err = payload(lines[10])
 assert err is False and final["armed"] is False and final["output_active"] is False, final
-print("== smoke: PASS (modern discover; 10 tools; disarmed denied; arm; 25 clamped to 20; pattern; preset; stop; final state safe)")
+print("== smoke: PASS (modern discover; 10 tools; disarmed denied; arm; 25 refused over_ceiling; pattern; preset; stop; final state safe)")
 EOF

@@ -36,16 +36,18 @@ use serde_json::Value;
 
 use crate::server::{self, SERVER_NAME, SERVER_VERSION, Server};
 
-/// The handshake instructions text, carried over byte-for-byte from
-/// the pre-migration server's `initialize` result.
+/// The handshake instructions text, carried over from the
+/// pre-migration server's `initialize` result; the gate clause was
+/// reworded 2026-11-29 when the Owner ruling made over-ceiling
+/// requests a refusal instead of a clamp.
 const INSTRUCTIONS: &str = "ache — unified haptics: Lovense local Game Mode, an \
     embedded Buttplug server, and the opt-in Lovense Server API provider \
     behind one surface. Tools: lovense_status, \
     lovense_toys, lovense_arm, lovense_disarm, lovense_function, \
     lovense_pattern, lovense_preset, lovense_stop, ache_devices, \
     ache_device, ache_score_start, ache_pairing. Output is off by default: arm explicitly, every output \
-    on any provider passes the one safety gate that clamps intensity \
-    to the configured ceiling, and stop always works.";
+    on any provider passes the one safety gate that refuses requests \
+    above the configured ceiling, and stop always works.";
 
 /// How often the watchdog poller checks for an expired window. The
 /// baseline tripped on its serve-loop cadence; a trip lands at most

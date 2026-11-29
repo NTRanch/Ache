@@ -86,8 +86,9 @@ fn discover(id: i64) -> String {
 }
 
 /// One full mock session: discovery, a denied output while disarmed,
-/// arm, an over-ceiling function (clamped on the wire), a pattern, a
-/// preset, stop, and the final state.
+/// arm, an over-ceiling function (refused outright since the Owner
+/// ruling 2026-11-29 — nothing is sent), a pattern, a preset, stop,
+/// and the final state.
 fn smoke_session() -> String {
     let frames = [
         discover(1),
@@ -170,12 +171,11 @@ fn stdio_smoke_over_mock_transport() {
     // Output while disarmed: denied by the gate, code not_armed.
     assert_eq!(lines[4]["result"]["isError"], true);
     assert_eq!(tool_text(&lines[4])["error"]["code"], "not_armed");
-    // Arm, then the over-ceiling function lands clamped at 20.
+    // Arm, then the over-ceiling function is refused outright: no
+    // execution at the ceiling, nothing sent (2026-11-29 ruling).
     assert_eq!(tool_text(&lines[5])["armed"], true);
-    assert_eq!(lines[6]["result"]["isError"], false);
-    assert_eq!(tool_text(&lines[6])["effective"]["strength"], 20);
-    assert_eq!(tool_text(&lines[6])["gate"]["clamped"], true);
-    assert_eq!(tool_text(&lines[6])["command"]["action"], "Vibrate:20");
+    assert_eq!(lines[6]["result"]["isError"], true);
+    assert_eq!(tool_text(&lines[6])["error"]["code"], "over_ceiling");
     // Pattern and preset run; stop zeroes and latches off.
     assert_eq!(tool_text(&lines[7])["command"]["rule"], "V:1;F:v;S:500#");
     assert_eq!(tool_text(&lines[8])["command"]["name"], "pulse");
@@ -187,7 +187,7 @@ fn stdio_smoke_over_mock_transport() {
         "== stdio smoke: ache, mock transport, no config file\n== requests\n{smoke}\
          == responses\n{}== stderr\n{}== result: PASS (server/discover, modern era; \
          tools/list = the ten tools; status mock/disarmed; disarmed function denied \
-         not_armed; arm; function 25 clamped to 20; pattern; preset; stop; final \
+         not_armed; arm; function 25 refused over_ceiling; pattern; preset; stop; final \
          status disarmed and inactive)\n",
         String::from_utf8_lossy(&output.stdout),
         String::from_utf8_lossy(&output.stderr),
@@ -198,8 +198,8 @@ fn stdio_smoke_over_mock_transport() {
 
 /// The unified surface over the binary: mock mode wires the fixture
 /// Buttplug provider, so one session discovers both providers'
-/// devices, queries capabilities, runs a clamped function on a
-/// Buttplug device through the same gate, and stops.
+/// devices, queries capabilities, has an over-ceiling function on a
+/// Buttplug device refused by the same gate, and stops.
 #[test]
 fn stdio_unified_surface_over_mock_and_fixture() {
     let frames = [
@@ -256,13 +256,10 @@ fn stdio_unified_surface_over_mock_and_fixture() {
         .map(|cap| cap["feature"].as_str().unwrap())
         .collect();
     assert_eq!(features, ["Vibrate", "Rotate"]);
-    // A function on the Buttplug device passes the same gate: 25
-    // clamps to the ceiling of 20 and the result says so.
-    let ran = tool_text(&lines[4]);
-    assert_eq!(lines[4]["result"]["isError"], false);
-    assert_eq!(ran["provider"], "buttplug");
-    assert_eq!(ran["gate"]["clamped"], true);
-    assert_eq!(ran["effective"]["strength"], 20);
+    // A function on the Buttplug device passes the same gate: 25 is
+    // over the ceiling of 20, so the gate refuses it outright.
+    assert_eq!(lines[4]["result"]["isError"], true);
+    assert_eq!(tool_text(&lines[4])["error"]["code"], "over_ceiling");
     // Rotate on the vibrate-only fixture is refused by the gate
     // against the device's own capabilities; nothing is executed.
     assert_eq!(lines[5]["result"]["isError"], true);

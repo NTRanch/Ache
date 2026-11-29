@@ -1,6 +1,6 @@
 //! MCP client for the ache server over stdio — the companion's only path
 //! to any device. Every action is a `tools/call`; ache's decide() gate,
-//! master switch, ceiling clamp, watchdog and synchronous stop live in
+//! master switch, ceiling refusal, watchdog and synchronous stop live in
 //! the server and are never restated here.
 //!
 //! Three outcomes, never conflated: the server answered with data, the
@@ -528,9 +528,11 @@ pub(crate) mod tests {
     }
 
     #[test]
-    fn live_planted_over_ceiling_request_is_clamped_by_the_server() {
-        // T4 positive control (brief): ceiling 8 in ache's config; the
-        // companion asks for 15; the server's returned state must say 8.
+    fn live_planted_over_ceiling_request_is_refused_by_the_server() {
+        // T4 positive control (brief), under the Owner ruling
+        // 2026-11-29: ceiling 8 in ache's config; the companion asks
+        // for 15; the server refuses outright — no Data reply, and no
+        // execution at the ceiling either.
         let (srv, dir) = ache_with_ceiling("ceil8", 8);
         let h = McpHandle::spawn(srv);
         let Reply::Data(st) = wait(h.call("lovense_status", json!({}))) else {
@@ -543,18 +545,14 @@ pub(crate) mod tests {
         let Reply::Data(_) = wait(h.call("lovense_arm", json!({}))) else {
             panic!("arm")
         };
-        let Reply::Data(r) = wait(h.call(
+        let r = wait(h.call(
             "lovense_function",
             json!({"feature": "Vibrate", "strength": 15, "time_sec": 4}),
-        )) else {
-            panic!("function")
+        ));
+        let Reply::Refused { code, .. } = r else {
+            panic!("an over-ceiling request must be refused, got {r:?}")
         };
-        assert_eq!(r["gate"]["decision"], "allow");
-        assert_eq!(r["gate"]["clamped"], true);
-        assert_eq!(
-            r["effective"]["strength"], 8,
-            "server clamps 15 to its ceiling 8"
-        );
+        assert_eq!(code, "over_ceiling");
         let Reply::Data(_) = wait(h.stop()) else {
             panic!("stop")
         };

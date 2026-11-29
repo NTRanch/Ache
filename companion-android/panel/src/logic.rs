@@ -7,10 +7,13 @@
 //!   What remains here is everything that decides what a panel says and
 //!   which MCP call a tap makes — the part with safety content.
 //! - Ruling (a) translation, as the Android brief states it: the master
-//!   switch lives ONLY inside the Power panel, never on the bloom/home
-//!   surface. (The desktop build homes Arm/Disarm on its Status panel
-//!   under the same "panel-only" ruling; the divergence is recorded in
-//!   the lane STATUS.md for Pax's gate, not silently harmonised.)
+//!   switch lives ONLY inside panels, never on the bloom/home surface.
+//!   The brief originally homed it in the Power panel alone; the Owner
+//!   ruling of 2026-11-29 adds the second home the desktop build has
+//!   always had — the Device status panel — so the switch now lives on
+//!   Power AND Device status. Two surfaces, one state: both drive the
+//!   one server-side master switch and each renders only what ache
+//!   last reported, so they cannot diverge.
 //! - Pairing is BLE-first (brief T3): permission state is fed in by the
 //!   shell; while it is Denied the panel is a plain refusal state and
 //!   no scan is queued. The desktop's `ache_pairing` status/QR flow is
@@ -125,7 +128,7 @@ pub fn fmt_status(v: &Value) -> String {
 }
 
 /// Patterns: (button label, ache tool, arguments). Runs are 4 s; the
-/// strengths are requests — ache clamps each to its ceiling.
+/// strengths are requests — ache refuses any above its ceiling.
 pub fn pattern_call(i: i32) -> Option<(&'static str, &'static str, Value)> {
     let preset = |label, name| {
         Some((
@@ -149,8 +152,8 @@ pub fn pattern_call(i: i32) -> Option<(&'static str, &'static str, Value)> {
 }
 
 /// Power: (button label, requested strength on ache's unified 0..=20
-/// scale). A request, not a promise: ache clamps it to its ceiling and
-/// the panel shows only what ache reports it sent.
+/// scale). A request, not a promise: ache refuses any request above
+/// its ceiling, and the panel shows only what ache reports it sent.
 pub fn power_call(i: i32) -> Option<(&'static str, Value)> {
     let req = |label, strength| {
         Some((
@@ -170,9 +173,9 @@ pub fn power_call(i: i32) -> Option<(&'static str, Value)> {
 /// The ceiling is ache's number from its own status reply, never ours.
 pub fn power_intro(ceiling: Option<u64>) -> String {
     let mut lines = vec![
-        "The master switch lives on this panel. Output needs it ARMED; while it is OFF, ache refuses and nothing runs.".to_string(),
+        "The master switch lives on this panel and on Device status. Output needs it ARMED; while it is OFF, ache refuses and nothing runs.".to_string(),
         "Each strength button asks ache for Vibrate at that strength for 4 s (lovense_function).".into(),
-        "ache clamps every request to its intensity ceiling; the result shows what ache actually sent.".into(),
+        "ache refuses any request above its intensity ceiling; within it, a request is clamped to the target's range. The result shows what ache actually sent.".into(),
     ];
     lines.push(match ceiling {
         Some(c) => format!("Intensity ceiling: {c} (set in ache's config, enforced by ache)"),
@@ -186,7 +189,7 @@ pub fn power_intro(ceiling: Option<u64>) -> String {
 pub fn fmt_output(v: &Value, watchdog_secs: Option<u64>) -> String {
     let clamped = v.pointer("/gate/clamped").and_then(Value::as_bool) == Some(true);
     let mut lines = vec![match v.pointer("/gate/decision").and_then(Value::as_str) {
-        Some("allow") if clamped => "ache allowed it, clamped to the ceiling.".to_string(),
+        Some("allow") if clamped => "ache allowed it, clamped to the target's range.".to_string(),
         Some("allow") => "ache allowed it.".to_string(),
         Some(d) => format!("ache decision: {d}"),
         None => "ache returned no gate decision.".to_string(),
@@ -277,7 +280,7 @@ pub fn fmt_stop(v: &Value) -> String {
     }];
     if v.get("armed").and_then(Value::as_bool) == Some(false) {
         lines.push(
-            "Master switch: OFF (safe). Output needs a fresh arm from the Power panel.".into(),
+            "Master switch: OFF (safe). Output needs a fresh arm from the Power or Device status panel.".into(),
         );
     }
     lines.join("\n")
@@ -328,8 +331,8 @@ pub enum Call {
     Qr,
     /// BLE discovery through the service (ache_devices after a scan window)
     Scan,
-    /// status refresh that re-renders the Power panel after arm/disarm
-    PowerStatus,
+    /// status refresh that re-renders the current panel after arm/disarm
+    MasterStatus,
 }
 
 pub struct Pending {
@@ -454,10 +457,13 @@ pub fn master_actions(armed: Option<bool>) -> Vec<(&'static str, bool)> {
     }
 }
 
-/// Every panel's buttons, from one place. Android ruling (a): the
-/// master toggle appears ONLY in the Power panel's list.
+/// Every panel's buttons, from one place. The master toggle appears
+/// in the Power panel's list (first, ahead of the strengths) and as
+/// the Device status panel's only action (Owner ruling 2026-11-29,
+/// matching the desktop companion's Status home) — nowhere else.
 pub fn panel_actions(hex: i32, armed: Option<bool>) -> Vec<(&'static str, bool)> {
     match hex {
+        HEX_STATUS => master_actions(armed),
         HEX_PATTERNS => (0..5)
             .filter_map(pattern_call)
             .map(|(label, _, _)| (label, false))
@@ -501,7 +507,7 @@ pub fn open_panel(s: &mut Ui, hex: i32, mcp: &McpHandle) {
         HEX_PATTERNS => set_panel(
             s,
             "Patterns",
-            "Each button runs for 4 s through ache's gate (lovense_preset; Ramp is lovense_pattern).\n\nOutput needs the master switch ARMED (Power panel). While it is OFF, ache refuses and nothing runs.",
+            "Each button runs for 4 s through ache's gate (lovense_preset; Ramp is lovense_pattern).\n\nOutput needs the master switch ARMED (Power or Device status panel). While it is OFF, ache refuses and nothing runs.",
             0,
             &panel_actions(HEX_PATTERNS, s.armed),
         ),
@@ -617,7 +623,8 @@ pub fn apply_reply(s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpHandle) {
         }
         Reply::Data(v) => match p.call {
             Call::Status => {
-                set_panel(s, "Device status", &fmt_status(&v), 0, &[]);
+                let actions = master_actions(s.armed);
+                set_panel(s, "Device status", &fmt_status(&v), 0, &actions);
                 set_voice(s, HEX_STATUS);
             }
             Call::Devices => {
@@ -627,23 +634,33 @@ pub fn apply_reply(s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpHandle) {
             Call::Stop => set_panel(s, "STOP", &fmt_stop(&v), 1, &[]),
             Call::Arm | Call::Disarm => {
                 // Re-read the server's whole state, then re-render THIS
-                // panel (Power) from what ache reports — not our belief.
-                set_panel(s, "Power (intensity)", "Asking ache…", 0, &[]);
+                // panel from what ache reports — not our belief. The
+                // title stays the panel the toggle was pressed on.
+                let title = s.view.title.clone();
+                set_panel(s, &title, "Asking ache…", 0, &[]);
                 s.pending.push(Pending {
                     gen: s.gen,
-                    call: Call::PowerStatus,
+                    call: Call::MasterStatus,
                     rx: mcp.call("lovense_status", json!({})),
                 });
             }
-            Call::PowerStatus => {
-                set_panel(
-                    s,
-                    "Power (intensity)",
-                    &power_intro(s.ceiling),
-                    0,
-                    &panel_actions(HEX_POWER, s.armed),
-                );
-                set_voice(s, HEX_POWER);
+            Call::MasterStatus => {
+                // Whichever surface the toggle was pressed on re-renders
+                // from this same server reply — one state, two surfaces.
+                if s.panel_hex == HEX_STATUS {
+                    let actions = master_actions(s.armed);
+                    set_panel(s, "Device status", &fmt_status(&v), 0, &actions);
+                    set_voice(s, HEX_STATUS);
+                } else {
+                    set_panel(
+                        s,
+                        "Power (intensity)",
+                        &power_intro(s.ceiling),
+                        0,
+                        &panel_actions(HEX_POWER, s.armed),
+                    );
+                    set_voice(s, HEX_POWER);
+                }
             }
             Call::Pairing => {
                 let actions = panel_actions(HEX_PAIRING, s.armed);
@@ -705,8 +722,39 @@ pub fn apply_reply(s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpHandle) {
     }
 }
 
+/// The one master toggle, shared by its two homes (Power index 0 and
+/// Device status index 0): same tools, same in-flight wording, same
+/// re-read of the server's state afterwards. While the call is in
+/// flight the panel offers no actions at all, so neither surface can
+/// be toggled twice or race the other. Unknown state offers no toggle.
+fn master_toggle(s: &mut Ui, mcp: &McpHandle) {
+    let (call, tool, verb) = match s.armed {
+        Some(false) => (Call::Arm, "lovense_arm", "Arming…"),
+        Some(true) => (Call::Disarm, "lovense_disarm", "Disarming…"),
+        None => return,
+    };
+    s.gen += 1;
+    let title = if s.panel_hex == HEX_STATUS {
+        "Device status"
+    } else {
+        "Power (intensity)"
+    };
+    set_panel(s, title, verb, 0, &[]);
+    s.pending.push(Pending {
+        gen: s.gen,
+        call,
+        rx: mcp.call(tool, json!({})),
+    });
+}
+
 pub fn panel_action(s: &mut Ui, index: i32, mcp: &McpHandle) {
     if !s.view.open {
+        return;
+    }
+    if s.panel_hex == HEX_STATUS && index == 0 {
+        // The Device status panel's only action is the master toggle
+        // (Owner ruling 2026-11-29, matching the desktop companion).
+        master_toggle(s, mcp);
         return;
     }
     if s.panel_hex == HEX_POWER {
@@ -714,19 +762,7 @@ pub fn panel_action(s: &mut Ui, index: i32, mcp: &McpHandle) {
         // (panel_actions puts it first); strengths shift by one.
         let offset = if s.armed.is_some() { 1 } else { 0 };
         if offset == 1 && index == 0 {
-            // The master switch lives here and only here (ruling (a)).
-            let (call, tool, verb) = match s.armed {
-                Some(false) => (Call::Arm, "lovense_arm", "Arming…"),
-                Some(true) => (Call::Disarm, "lovense_disarm", "Disarming…"),
-                None => return,
-            };
-            s.gen += 1;
-            set_panel(s, "Power (intensity)", verb, 0, &[]);
-            s.pending.push(Pending {
-                gen: s.gen,
-                call,
-                rx: mcp.call(tool, json!({})),
-            });
+            master_toggle(s, mcp);
             return;
         }
         let Some((label, args)) = power_call(index - offset) else {
@@ -881,7 +917,7 @@ mod tests {
         let reply = json!({"sent": true, "gate": {"decision": "allow", "clamped": true},
                            "effective": {"strengths": [4, 8, 8], "time_sec": 4, "toy": ""}});
         let t = fmt_output(&reply, Some(5));
-        assert!(t.starts_with("ache allowed it, clamped to the ceiling."));
+        assert!(t.starts_with("ache allowed it, clamped to the target's range."));
         assert!(
             t.contains("strengths: [4,8,8]"),
             "server's effective values: {t}"
@@ -894,10 +930,13 @@ mod tests {
     }
 
     #[test]
-    fn master_switch_lives_on_the_power_panel_only() {
-        // Android ruling (a): no other panel carries Arm/Disarm, and the
-        // bloom surface has no panel actions at all.
-        for hex in [HEX_STATUS, HEX_DEVICES, HEX_PATTERNS, HEX_STOP, HEX_PAIRING] {
+    fn master_switch_lives_on_the_power_and_status_panels_only() {
+        // Owner ruling 2026-11-29: the toggle has exactly two homes —
+        // Power (first, ahead of the strengths) and Device status (its
+        // only action, matching the desktop companion's Status home).
+        // No other panel carries Arm/Disarm, and the bloom surface has
+        // no panel actions at all.
+        for hex in [HEX_DEVICES, HEX_PATTERNS, HEX_STOP, HEX_PAIRING] {
             for armed in [None, Some(false), Some(true)] {
                 for (label, _) in panel_actions(hex, armed) {
                     assert!(
@@ -907,6 +946,16 @@ mod tests {
                 }
             }
         }
+        // Device status: the toggle alone, exactly when the state is known
+        assert!(panel_actions(HEX_STATUS, None).is_empty());
+        assert_eq!(
+            panel_actions(HEX_STATUS, Some(false)),
+            vec![("Arm master", false)]
+        );
+        assert_eq!(
+            panel_actions(HEX_STATUS, Some(true)),
+            vec![("Disarm", false)]
+        );
         // on Power it is present exactly when the state is known, first
         assert!(panel_actions(HEX_POWER, None)
             .iter()
@@ -972,7 +1021,7 @@ mod tests {
         let reply = json!({"gate": {"decision": "allow", "clamped": true},
                            "effective": {"action": "Vibrate", "strength": 8, "time_sec": 4}});
         let t = fmt_output(&reply, Some(5));
-        assert!(t.starts_with("ache allowed it, clamped to the ceiling."));
+        assert!(t.starts_with("ache allowed it, clamped to the target's range."));
         assert!(t.contains("strength: 8") && !t.contains("15"), "{t}");
     }
 
@@ -1027,7 +1076,10 @@ mod tests {
         let t = fmt_stop(&json!({"stop_sent": true, "armed": false}));
         assert!(t.starts_with("STOP accepted by ache."));
         assert!(t.contains("Master switch: OFF (safe)"));
-        assert!(t.contains("Power panel"), "arm's Android home is named");
+        assert!(
+            t.contains("Power or Device status panel"),
+            "both of the switch's homes are named"
+        );
     }
 
     #[test]
@@ -1047,5 +1099,181 @@ mod tests {
         assert!(s.pending.is_empty(), "no call queued behind a denial");
         assert!(s.view.body.contains("not granted"));
         assert_eq!(s.view.kind, 2);
+    }
+
+    // --- two surfaces, one state (Owner ruling 2026-11-29) ----------
+
+    use crate::mcp::{Connector, Pipe};
+    use std::sync::mpsc::channel;
+    use std::sync::{Arc, Mutex};
+    use std::time::Duration;
+
+    /// A scripted fake ache behind the real Connector seam: one shared
+    /// master-switch flag behind an Arc, answered over the real pipe
+    /// protocol (discover + tools/call), so the Ui under test drives
+    /// the same McpHandle worker the shell uses.
+    fn fake_ache(armed: Arc<Mutex<bool>>, refuse_arm: bool) -> Connector {
+        Box::new(move || {
+            let (to_server, from_client) = channel::<String>();
+            let (to_client, from_server) = channel::<String>();
+            let (done_tx, done) = channel::<()>();
+            let armed = armed.clone();
+            std::thread::spawn(move || {
+                let status = |a: bool| {
+                    json!({"armed": a, "transport": "mock", "intensity_ceiling": 20,
+                           "watchdog_secs": 30, "output_active": false})
+                };
+                for line in from_client {
+                    let Ok(v) = serde_json::from_str::<Value>(&line) else {
+                        continue;
+                    };
+                    let id = v.get("id").cloned().unwrap_or(Value::Null);
+                    let result = match v.get("method").and_then(Value::as_str) {
+                        Some("server/discover") => json!({"resultType": "complete"}),
+                        Some("tools/call") => {
+                            let name = v
+                                .pointer("/params/name")
+                                .and_then(Value::as_str)
+                                .unwrap_or("");
+                            let (payload, is_error) = match name {
+                                "lovense_status" => (status(*armed.lock().unwrap()), false),
+                                "lovense_arm" if refuse_arm => (
+                                    json!({"error": {"code": "target_unconfigured",
+                                                      "message": "no target configured"}}),
+                                    true,
+                                ),
+                                "lovense_arm" => {
+                                    *armed.lock().unwrap() = true;
+                                    (json!({"armed": true}), false)
+                                }
+                                "lovense_disarm" => {
+                                    *armed.lock().unwrap() = false;
+                                    (json!({"armed": false}), false)
+                                }
+                                "lovense_stop" => {
+                                    *armed.lock().unwrap() = false;
+                                    (json!({"stop_sent": true, "armed": false}), false)
+                                }
+                                _ => (
+                                    json!({"error": {"code": "unknown_tool",
+                                                      "message": name}}),
+                                    true,
+                                ),
+                            };
+                            json!({"content": [{"type": "text", "text": payload.to_string()}],
+                                   "isError": is_error})
+                        }
+                        _ => json!({}),
+                    };
+                    let resp = json!({"jsonrpc": "2.0", "id": id, "result": result});
+                    if to_client.send(resp.to_string()).is_err() {
+                        break;
+                    }
+                }
+                let _ = done_tx.send(());
+            });
+            Ok(Pipe {
+                to_server,
+                from_server,
+                done,
+            })
+        })
+    }
+
+    /// Drain every queued call through the real reply path, including
+    /// calls a reply itself queues (arm -> status re-read).
+    fn pump(s: &mut Ui, mcp: &McpHandle) {
+        while !s.pending.is_empty() {
+            let p = s.pending.remove(0);
+            let reply =
+                p.rx.recv_timeout(Duration::from_secs(15))
+                    .expect("the fake ache answers");
+            apply_reply(s, &p, reply, mcp);
+        }
+    }
+
+    fn action_labels(s: &Ui) -> Vec<&str> {
+        s.view.actions.iter().map(|(l, _)| l.as_str()).collect()
+    }
+
+    #[test]
+    fn arm_on_status_and_disarm_on_power_drive_one_state() {
+        let armed = Arc::new(Mutex::new(false));
+        let mcp = McpHandle::spawn(fake_ache(armed.clone(), false));
+        let mut s = Ui::new();
+
+        // Device status opens on the server's word: OFF, Arm offered.
+        open_panel(&mut s, HEX_STATUS, &mcp);
+        pump(&mut s, &mcp);
+        assert!(s.view.body.contains("Master switch: OFF (safe)"));
+        assert_eq!(action_labels(&s), ["Arm master"]);
+
+        // Tap Arm on Status: while the call is in flight the surface
+        // offers no actions at all — it cannot be toggled twice.
+        panel_action(&mut s, 0, &mcp);
+        assert_eq!(s.view.body, "Arming…");
+        assert!(
+            s.view.actions.is_empty(),
+            "no toggle while one is in flight"
+        );
+        pump(&mut s, &mcp);
+        assert!(*armed.lock().unwrap(), "the server's switch moved");
+        assert!(s.view.body.contains("Master switch: ARMED"));
+        assert_eq!(action_labels(&s), ["Disarm"]);
+
+        // The Power surface, opened fresh, agrees — from the same
+        // server state, not from anything the Status panel believed.
+        open_panel(&mut s, HEX_POWER, &mcp);
+        assert_eq!(action_labels(&s)[0], "Disarm");
+        assert_eq!(s.view.actions.len(), 5);
+
+        // Disarm from Power: same tool, same synchronous stop of the
+        // master state, and Status agrees when next opened.
+        panel_action(&mut s, 0, &mcp);
+        assert_eq!(s.view.body, "Disarming…");
+        assert!(s.view.actions.is_empty());
+        pump(&mut s, &mcp);
+        assert!(!*armed.lock().unwrap());
+        assert_eq!(action_labels(&s)[0], "Arm master");
+        open_panel(&mut s, HEX_STATUS, &mcp);
+        pump(&mut s, &mcp);
+        assert!(s.view.body.contains("Master switch: OFF (safe)"));
+        assert_eq!(action_labels(&s), ["Arm master"]);
+    }
+
+    #[test]
+    fn refused_arm_and_unreachable_server_leave_both_surfaces_consistent() {
+        // Adversarial: the server refuses the arm. The state does not
+        // move, and neither surface pretends otherwise.
+        let armed = Arc::new(Mutex::new(false));
+        let mcp = McpHandle::spawn(fake_ache(armed.clone(), true));
+        let mut s = Ui::new();
+        open_panel(&mut s, HEX_STATUS, &mcp);
+        pump(&mut s, &mcp);
+        panel_action(&mut s, 0, &mcp);
+        pump(&mut s, &mcp);
+        assert!(!*armed.lock().unwrap(), "a refused arm changes nothing");
+        assert!(s.view.body.contains("ache refused: target_unconfigured"));
+        assert_eq!(action_labels(&s), ["Arm master"], "Status keeps the truth");
+        open_panel(&mut s, HEX_POWER, &mcp);
+        assert_eq!(action_labels(&s)[0], "Arm master", "Power agrees");
+
+        // Adversarial: the server cannot be reached at all. The state
+        // is unknown — so NEITHER surface offers a toggle.
+        let mcp = McpHandle::spawn(Box::new(|| Err("no session".into())));
+        let mut s = Ui::new();
+        open_panel(&mut s, HEX_STATUS, &mcp);
+        pump(&mut s, &mcp);
+        assert_eq!(s.armed, None);
+        assert!(s.view.actions.is_empty(), "no toggle on Status");
+        open_panel(&mut s, HEX_POWER, &mcp);
+        assert_eq!(s.view.actions.len(), 4, "strengths only on Power");
+        assert!(
+            action_labels(&s)
+                .iter()
+                .all(|l| !l.contains("Arm") && !l.contains("Disarm")),
+            "no toggle on Power either: {:?}",
+            action_labels(&s)
+        );
     }
 }

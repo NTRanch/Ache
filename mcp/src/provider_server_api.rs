@@ -1074,23 +1074,37 @@ mod tests {
     }
 
     #[test]
-    fn clamped_strength_is_what_reaches_the_wire() {
+    fn the_gate_planned_strength_is_what_reaches_the_wire() {
         let provider = FakeServerApi::new();
         let sent = provider.sent_log();
         let caps = FakeServerApi::fixture_devices()[0].caps();
-        // Strength 99 against a ceiling of 20: the GATE clamps, and
-        // the credential merge must not un-clamp or reshape anything.
+        // The plan the GATE made is what reaches the wire: the
+        // credential merge must not reshape anything.
         let plan = decide_plan(
             &snapshot(),
-            &intent("Vibrate", 99, 3, "fixture-lush"),
+            &intent("Vibrate", 15, 3, "fixture-lush"),
             &caps,
         )
         .unwrap();
-        assert!(plan.clamped());
         provider.execute(&plan).unwrap();
-        let sent = sent.lock().unwrap();
-        assert_eq!(sent[0]["action"], "Vibrate:20");
-        assert_eq!(sent[0]["timeSec"], 3);
+        {
+            let sent = sent.lock().unwrap();
+            assert_eq!(sent[0]["action"], "Vibrate:15");
+            assert_eq!(sent[0]["timeSec"], 3);
+        }
+        // And an over-ceiling request never becomes a plan at all
+        // (2026-11-29 ruling): the gate refuses, nothing is sent.
+        assert_eq!(
+            decide_plan(
+                &snapshot(),
+                &intent("Vibrate", 99, 3, "fixture-lush"),
+                &caps,
+            )
+            .unwrap_err()
+            .code,
+            ErrorCode::OverCeiling
+        );
+        assert_eq!(sent.lock().unwrap().len(), 1, "the refusal sent nothing");
     }
 
     #[test]

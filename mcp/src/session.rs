@@ -904,7 +904,11 @@ pub(crate) mod tests {
         let mut clamps = 0;
         let mut last = [None; 6];
         let snapshot = GateSnapshot { ceiling, ..armed() };
-        loop {
+        // Mirror the live runner: a gate denial halts the session
+        // (Halt::Denied) — nothing further is emitted and the stop
+        // reason carries the refusal's code.
+        let mut denied: Option<String> = None;
+        'steps: loop {
             let t = run.time_ms();
             let now: Vec<Event> = events
                 .iter()
@@ -920,8 +924,17 @@ pub(crate) mod tests {
                     limits,
                     last,
                 };
-                let gated = gate_proposed(s, &p, &snapshot, Some(&view))
-                    .expect("armed fixture gate allows");
+                let gated = match gate_proposed(s, &p, &snapshot, Some(&view)) {
+                    Ok(gated) => gated,
+                    Err(error) => {
+                        denied = Some(format!(
+                            "gate_denied: {}: {}",
+                            error.code.as_str(),
+                            error.message
+                        ));
+                        break 'steps;
+                    }
+                };
                 match &gated {
                     Gated::Output { plan, .. } => clamps += u32::from(plan.clamped()),
                     Gated::Axes { frame, .. } => {
@@ -939,7 +952,9 @@ pub(crate) mod tests {
             lines,
             hash,
             clamps,
-            stop_reason: run.stop_reason.clone().unwrap_or_default(),
+            stop_reason: denied
+                .or_else(|| run.stop_reason.clone())
+                .unwrap_or_default(),
             log: run.log(),
         }
     }
@@ -1212,20 +1227,32 @@ pub(crate) mod tests {
         assert!(s.event("external", "voice", None).is_ok());
         assert!(s.is_stop_input("safeword") && !s.is_stop_input("voice"));
         assert!(s.is_stop_control("stop"));
-        // Slider writes clamp to the variable's range; the gate clamps
-        // to the ceiling after that.
+        // Slider writes clamp to the variable's range (1e9 -> 50, the
+        // full 100% = strength 20); the gate then REFUSES above the
+        // ceiling (Owner ruling 2026-11-29 — it no longer clamps), the
+        // session halts denied, and nothing is emitted.
+        let limits = [AxisLimit {
+            min: 0,
+            max: 100,
+            max_step: 100,
+        }; 6];
         let events = [(0, s.event("slider", "dial", Some(1e9)).unwrap())];
-        let r = replay(
-            &s,
-            5,
-            &events,
-            [AxisLimit {
-                min: 0,
-                max: 100,
-                max_step: 100,
-            }; 6],
+        let r = replay(&s, 5, &events, limits);
+        assert!(
+            r.lines.is_empty(),
+            "a refused value emits nothing: {:?}",
+            r.lines
         );
-        assert_eq!(r.lines[0], "0 buttplug:0 Vibrate:5");
-        assert!(r.clamps >= 1);
+        assert!(
+            r.stop_reason.starts_with("gate_denied: over_ceiling"),
+            "{}",
+            r.stop_reason
+        );
+        // Control: a value whose strength lands within the ceiling
+        // passes exactly as asked (slider 10 = 10% of Vibrate's 20 = 2).
+        let events = [(0, s.event("slider", "dial", Some(10.0)).unwrap())];
+        let r = replay(&s, 5, &events, limits);
+        assert_eq!(r.lines[0], "0 buttplug:0 Vibrate:2");
+        assert_eq!(r.clamps, 0);
     }
 }

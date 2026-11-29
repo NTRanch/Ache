@@ -267,6 +267,17 @@ fn a3_every_emitted_command_is_at_or_under_its_ceiling_including_slow_drift() {
     let s = CompiledSession::compile(&spec, &lib, &devices()).unwrap();
     let ceiling = 6;
     let r = replay(&s, ceiling, &[], KOISYNC_DEFAULT);
+    // The invariant the test is named for still holds — every emitted
+    // command is at or under the ceiling — but since the Owner ruling
+    // 2026-11-29 the enforcement is refusal, not clamping: the hot
+    // pattern (strength 50+) and the slow drift (3, 6, 9, ...) cross
+    // the ceiling, the gate refuses, and the session halts denied
+    // instead of emitting at the ceiling forever.
+    assert!(
+        r.stop_reason.starts_with("gate_denied: over_ceiling"),
+        "the crossing must halt the session denied, got: {}",
+        r.stop_reason
+    );
     let mut previous: Option<u32> = None;
     for line in &r.lines {
         let wire = line.rsplit(' ').next().unwrap();
@@ -284,11 +295,11 @@ fn a3_every_emitted_command_is_at_or_under_its_ceiling_including_slow_drift() {
             previous = Some(digits);
         }
     }
-    assert!(r.clamps > 0);
     println!(
-        "REPLAY a3_ceiling lines={} clamps={} ceiling={ceiling}",
+        "REPLAY a3_ceiling lines={} clamps={} ceiling={ceiling} stop={}",
         r.lines.len(),
-        r.clamps
+        r.clamps,
+        r.stop_reason
     );
 }
 

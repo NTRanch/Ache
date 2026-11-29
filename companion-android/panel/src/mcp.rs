@@ -5,7 +5,7 @@
 //! The JSON-RPC, the discover bootstrap, the three-outcome
 //! classification, the STOP epoch and the no-replay reconnect rule are
 //! the desktop's own. ache's decide() gate, master switch, ceiling
-//! clamp, watchdog and synchronous stop live in the service and are
+//! refusal, watchdog and synchronous stop live in the service and are
 //! never restated here.
 //!
 //! Three outcomes, never conflated: the server answered with data, the

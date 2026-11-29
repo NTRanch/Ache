@@ -19,6 +19,11 @@ pub enum ErrorCode {
     ResponseInvalid,
     AppError,
     NotArmed,
+    /// A requested strength exceeds the configured intensity ceiling.
+    /// The gate refuses outright (Owner ruling 2026-11-29, superseding
+    /// the clamp reading): nothing is sent, at any strength. Distinct
+    /// from a target-range clamp, which stays a wire-validity matter.
+    OverCeiling,
     RequestInvalid,
     /// A named provider (Lovense or Buttplug) cannot serve at all in
     /// this process: disabled, not wired, or its embedded stack failed
@@ -50,6 +55,7 @@ impl ErrorCode {
             ErrorCode::ResponseInvalid => "response_invalid",
             ErrorCode::AppError => "app_error",
             ErrorCode::NotArmed => "not_armed",
+            ErrorCode::OverCeiling => "over_ceiling",
             ErrorCode::RequestInvalid => "request_invalid",
             ErrorCode::ProviderUnavailable => "provider_unavailable",
             ErrorCode::CapabilityUnsupported => "capability_unsupported",
@@ -71,7 +77,7 @@ impl ErrorCode {
             | ErrorCode::ResponseInvalid
             | ErrorCode::AppError
             | ErrorCode::ProviderUnavailable => "transport",
-            ErrorCode::NotArmed => "safety",
+            ErrorCode::NotArmed | ErrorCode::OverCeiling => "safety",
             ErrorCode::RequestInvalid => "request",
         }
     }

@@ -871,7 +871,7 @@ mod step2_tests {
             bind_capabilities(binding.model, &mut caps);
             let ble = device(binding.model, caps);
             let gm = toy_to_device(&toy(Some(vec![binding.action.into()])));
-            for strength in [0, 2, 3, 20, 99] {
+            for strength in [0, 2, 3, 20] {
                 let output = intent(binding.action, strength, 5);
                 let a = decide_plan(&snapshot(), &output, &gm.caps()).unwrap();
                 let b = decide_plan(&snapshot(), &output, &ble.caps()).unwrap();
@@ -879,12 +879,27 @@ mod step2_tests {
                 lovense.execute(&a).unwrap();
                 buttplug.execute(&b).unwrap();
             }
+            // Above the ceiling both routes refuse identically
+            // (2026-11-29 ruling) and nothing is executed for it.
+            let output = intent(binding.action, 99, 5);
+            assert_eq!(
+                decide_plan(&snapshot(), &output, &gm.caps())
+                    .unwrap_err()
+                    .code,
+                ErrorCode::OverCeiling
+            );
+            assert_eq!(
+                decide_plan(&snapshot(), &output, &ble.caps())
+                    .unwrap_err()
+                    .code,
+                ErrorCode::OverCeiling
+            );
         }
         let driven = ACTION_BINDINGS
             .iter()
             .filter(|binding| binding.action != "RollingBead")
             .count();
-        assert_eq!(sent.lock().unwrap().len(), 5 * driven);
+        assert_eq!(sent.lock().unwrap().len(), 4 * driven);
     }
     #[test]
     fn named_route_reductions_appear_in_device_data() {
@@ -905,11 +920,11 @@ mod step2_tests {
         bind_capabilities("Lovense Velvo", &mut caps);
         let plan = decide_plan(
             &snapshot(),
-            &intent("RollingBead", 99, 5),
+            &intent("RollingBead", 20, 5),
             &device("Lovense Velvo", caps).caps(),
         )
         .unwrap();
-        assert!(plan.clamped());
+        assert!(matches!(plan, AllowedOutput::Function { strength: 20, .. }));
         assert_eq!(
             action_binding("Lovense Velvo", "RollingBead")
                 .unwrap()
@@ -1132,20 +1147,35 @@ mod for_her_tests {
 
     // Adversarial (5).
     #[test]
-    fn position_above_the_ceiling_is_clamped_by_the_gate() {
-        for (ceiling, asked, effective) in [(12, 99, 12), (20, 21, 20), (0, 5, 0)] {
-            let plan = decide_plan(
-                &snapshot(ceiling),
-                &function("Thrusting", asked),
-                &fredorch().caps(),
-            )
-            .unwrap();
-            assert!(plan.clamped());
-            let AllowedOutput::Function { strength, .. } = plan else {
-                panic!("function plan expected");
-            };
-            assert_eq!(strength, effective);
+    fn position_above_the_ceiling_is_refused_by_the_gate() {
+        // Owner ruling 2026-11-29: above the ceiling the gate refuses
+        // — at a mid ceiling, at the scale top, and at zero.
+        for (ceiling, asked) in [(12, 99), (20, 21), (0, 5)] {
+            assert_eq!(
+                decide_plan(
+                    &snapshot(ceiling),
+                    &function("Thrusting", asked),
+                    &fredorch().caps(),
+                )
+                .unwrap_err()
+                .code,
+                ErrorCode::OverCeiling,
+                "ceiling {ceiling}, asked {asked}"
+            );
         }
+        // Control: a request AT the ceiling plans at exactly that
+        // strength (the device range tops out at 20, so no clamp).
+        let plan = decide_plan(
+            &snapshot(12),
+            &function("Thrusting", 12),
+            &fredorch().caps(),
+        )
+        .unwrap();
+        assert!(!plan.clamped());
+        let AllowedOutput::Function { strength, .. } = plan else {
+            panic!("function plan expected");
+        };
+        assert_eq!(strength, 12);
     }
     #[test]
     fn raw_position_outputs_stay_refused_by_name() {
@@ -1232,17 +1262,20 @@ mod for_her_tests {
         let pattern = OutputIntent::Pattern(PatternIntent {
             features: "s".into(),
             interval_ms: 250,
-            strengths: vec![4, 12, 20, 99],
+            strengths: vec![4, 12, 18, 9],
             time_sec: 10,
             toy: Some("buttplug:7".into()),
         });
         let fredorch = fredorch();
+        // Every step sits within the session ceiling of 18: since the
+        // 2026-11-29 ruling an over-ceiling step refuses, and a refused
+        // step is not a replayable execution.
         let session: [(&Device, OutputIntent); 6] = [
             (&rosebud, function("Suction", 15)),
             (&rosebud, pattern),
-            (&eropair, function("Thrusting", 99)),
+            (&eropair, function("Thrusting", 17)),
             (&fredorch, function("Thrusting", 7)),
-            (&fredorch, function("Thrusting", 50)),
+            (&fredorch, function("Thrusting", 18)),
             (&fredorch, OutputIntent::Stop),
         ];
         for (d, intent) in &session {

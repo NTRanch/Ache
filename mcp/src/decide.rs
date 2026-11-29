@@ -14,12 +14,15 @@
 //! body is constructed inside the gate from validated parts, never from a
 //! caller-supplied string.
 //!
-//! Clamping: the configured intensity ceiling clamps every outbound
-//! strength in code — the function strength and each value inside a
-//! pattern strength list — and a feature's own API range clamps further
-//! where it is narrower (Pump and Depth top out at 3). The effective
-//! values are reported back to the caller on every allow; nothing is
-//! silently changed.
+//! The ceiling refuses: any requested strength above the configured
+//! intensity ceiling — the function strength, or any value inside a
+//! pattern strength list — is refused outright with `over_ceiling`
+//! and nothing is sent (Owner ruling 2026-11-29, superseding the
+//! earlier clamp reading of the ceiling). A target's own API range
+//! still clamps where it is narrower (Pump and Depth top out at 3):
+//! that is a wire-validity translation on the unified scale, not the
+//! safety ceiling. The effective values are reported back to the
+//! caller on every allow; nothing is silently changed.
 
 use serde_json::{Value, json};
 
@@ -126,8 +129,9 @@ const PATTERN_FEATURE_LETTERS: &[u8] = b"vrptfsdo";
 /// app might or might not hold.
 pub const PRESET_NAMES: &[&str] = &["pulse", "wave", "fireworks", "earthquake"];
 
-/// One function call, as requested. Raw values are validated and
-/// clamped by the gate; nothing here is wire-ready.
+/// One function call, as requested. Raw values are validated by the
+/// gate (the ceiling refuses; target ranges clamp); nothing here is
+/// wire-ready.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct FunctionIntent {
     pub feature: String,
@@ -174,7 +178,8 @@ pub enum Decision {
         body: Value,
         /// The effective values the body carries, for the tool result.
         effective: Value,
-        /// True when any requested value was clamped to fit.
+        /// True when any requested value was clamped to the target's
+        /// own range. (The ceiling never clamps; it refuses.)
         clamped: bool,
     },
     Deny(AcheError),
@@ -182,7 +187,8 @@ pub enum Decision {
 
 /// The capabilities of one target device, on the unified strength
 /// scale (0..=20, the Lovense contract scale). The gate clamps against
-/// these exactly as it clamps against the Lovense API ranges: a feature
+/// these ranges exactly as it clamps against the Lovense API ranges
+/// (the configured ceiling is separate, and refuses): a feature
 /// the target does not offer is a typed refusal, never a silent no-op.
 ///
 /// The Lovense target's caps are the wire contract's own table — every
@@ -233,16 +239,17 @@ impl TargetCaps {
     }
 }
 
-/// A gate-approved output, provider-neutral: validated, clamped, and
-/// carrying the effective values. Providers translate a plan into their
-/// native commands; a provider never sees a raw intent, so nothing can
-/// reach any device except through this type.
+/// A gate-approved output, provider-neutral: validated, within the
+/// ceiling (the gate refuses above it), clamped to the target's range,
+/// and carrying the effective values. Providers translate a plan into
+/// their native commands; a provider never sees a raw intent, so
+/// nothing can reach any device except through this type.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum AllowedOutput {
     Function {
         /// Unified feature (wire action) name, e.g. `Vibrate`.
         feature: String,
-        /// Effective strength, clamped to ceiling and target range.
+        /// Effective strength, clamped to the target range.
         strength: i64,
         time_sec: i64,
         /// The validated target selector (a toy id or unified device id).
@@ -253,7 +260,8 @@ pub enum AllowedOutput {
         /// Validated feature letters, as requested (empty = all).
         features: String,
         interval_ms: i64,
-        /// Effective strengths, clamped per value.
+        /// Effective strengths, each within the ceiling and the
+        /// unified scale.
         strengths: Vec<i64>,
         time_sec: i64,
         toy: String,
@@ -269,7 +277,7 @@ pub enum AllowedOutput {
 }
 
 impl AllowedOutput {
-    /// True when any requested value was clamped to fit.
+    /// True when any requested value was clamped to the target's range.
     #[must_use]
     pub fn clamped(&self) -> bool {
         match self {
@@ -344,10 +352,29 @@ fn valid_toy(toy: &Option<String>) -> Result<String> {
     }
 }
 
-/// Clamp one strength to the ceiling and, for functions, the feature's
-/// own API range. Negative strengths never reach this point.
-fn clamp_strength(requested: i64, ceiling: u8, api_max: u8) -> (i64, bool) {
-    let cap = i64::from(ceiling.min(api_max));
+/// The ceiling half of the gate (Owner ruling 2026-11-29): a requested
+/// strength above the configured intensity ceiling is refused outright
+/// — never clamped into an execution at the ceiling. Fail-closed: the
+/// refusal is the whole answer, and nothing is sent at any strength.
+fn refuse_over_ceiling(requested: i64, ceiling: u8) -> Result<()> {
+    if requested > i64::from(ceiling) {
+        return Err(AcheError::new(
+            ErrorCode::OverCeiling,
+            format!(
+                "strength {requested} exceeds the configured intensity ceiling of {ceiling}; \
+                 over-ceiling requests are refused, never clamped"
+            ),
+        ));
+    }
+    Ok(())
+}
+
+/// Clamp one strength to a target's own API range (a wire-validity
+/// translation on the unified scale). The configured ceiling is NOT
+/// applied here — it refuses earlier (see [`refuse_over_ceiling`]).
+/// Negative strengths never reach this point.
+fn clamp_strength(requested: i64, api_max: u8) -> (i64, bool) {
+    let cap = i64::from(api_max);
     if requested > cap {
         (cap, true)
     } else {
@@ -379,8 +406,8 @@ pub fn decide(snapshot: &GateSnapshot, intent: &OutputIntent) -> Decision {
 /// Plan one output against a specific target's capabilities. This is
 /// the single validation path for every provider: the state half of
 /// the gate (a target exists, the master is armed), then per-kind
-/// validation and clamping against the ceiling AND the target's own
-/// range. A refusal here is the same refusal on every provider — the
+/// validation — the ceiling refuses outright, the target's own range
+/// clamps. A refusal here is the same refusal on every provider — the
 /// cross-provider parity the safety contract requires is structural,
 /// because there is only one planner.
 ///
@@ -461,13 +488,10 @@ fn plan_function(
     if intent.strength < 0 {
         return request_invalid("strength must not be negative");
     }
+    refuse_over_ceiling(intent.strength, snapshot.ceiling)?;
     let time_sec = valid_time_sec(intent.time_sec)?;
     let toy = valid_toy(&intent.toy)?;
-    let (strength, clamped) = clamp_strength(
-        intent.strength,
-        snapshot.ceiling,
-        api_max.min(feature.api_max),
-    );
+    let (strength, clamped) = clamp_strength(intent.strength, api_max.min(feature.api_max));
     Ok(AllowedOutput::Function {
         feature: feature.action.to_string(),
         strength,
@@ -548,6 +572,12 @@ fn plan_pattern(
     if intent.strengths.iter().any(|s| *s < 0) {
         return request_invalid("pattern strengths must not be negative");
     }
+    // One value over the ceiling refuses the whole pattern: a partial
+    // execution at reduced strengths is still an execution the caller
+    // did not ask for at values they did ask to exceed the ceiling.
+    for s in &intent.strengths {
+        refuse_over_ceiling(*s, snapshot.ceiling)?;
+    }
     let time_sec = valid_time_sec(intent.time_sec)?;
     let toy = valid_toy(&intent.toy)?;
     let mut clamped = false;
@@ -555,7 +585,7 @@ fn plan_pattern(
         .strengths
         .iter()
         .map(|s| {
-            let (v, c) = clamp_strength(*s, snapshot.ceiling, 20);
+            let (v, c) = clamp_strength(*s, 20);
             clamped |= c;
             v
         })
@@ -823,32 +853,48 @@ mod tests {
     }
 
     #[test]
-    fn lower_configured_ceiling_clamps() {
+    fn lower_configured_ceiling_refuses() {
+        // Owner ruling 2026-11-29: the ceiling refuses, never clamps.
         let snapshot = GateSnapshot {
             ceiling: 5,
             ..armed()
         };
-        let (_, effective, clamped) = allow(decide(&snapshot, &function(12)));
-        assert!(clamped);
+        assert_eq!(
+            deny_code(decide(&snapshot, &function(12))),
+            ErrorCode::OverCeiling
+        );
+        // Boundary control: a request AT the lowered ceiling still
+        // passes, unclamped, at exactly the asked strength.
+        let (_, effective, clamped) = allow(decide(&snapshot, &function(5)));
+        assert!(!clamped);
         assert_eq!(effective["strength"], 5);
     }
 
     // --- adversarial --------------------------------------------------
 
     #[test]
-    fn strength_above_ceiling_is_clamped_never_sent_raw() {
-        // The probe's proven shape: an armed request for 25 hits the
-        // wire as 20.
-        let (body, effective, clamped) = allow(decide(&armed(), &function(25)));
-        assert!(clamped);
-        assert_eq!(body["action"], "Vibrate:20");
-        assert_eq!(effective["strength"], 20);
+    fn strength_above_ceiling_is_refused_never_sent() {
+        // The probe's proven shape, under the 2026-11-29 ruling: an
+        // armed request for 25 against a ceiling of 20 is refused
+        // outright — no wire body exists at any strength.
+        assert_eq!(
+            deny_code(decide(&armed(), &function(25))),
+            ErrorCode::OverCeiling
+        );
     }
 
     #[test]
-    fn pattern_strengths_clamp_per_value_inside_the_list() {
-        let (body, effective, clamped) = allow(decide(&armed(), &pattern(vec![3, 99, 20], 250)));
-        assert!(clamped);
+    fn pattern_with_one_value_above_ceiling_is_refused_wholesale() {
+        // One over-ceiling value refuses the whole pattern; the
+        // in-range values are NOT executed at reduced strength.
+        assert_eq!(
+            deny_code(decide(&armed(), &pattern(vec![3, 99, 20], 250))),
+            ErrorCode::OverCeiling
+        );
+        // Control: the same list with every value within the ceiling
+        // passes with the exact requested values.
+        let (body, effective, clamped) = allow(decide(&armed(), &pattern(vec![3, 20, 20], 250)));
+        assert!(!clamped);
         assert_eq!(body["strength"], "3;20;20");
         assert_eq!(effective["strengths"], json!([3, 20, 20]));
     }
@@ -1029,8 +1075,8 @@ mod tests {
         // for every intent kind, the plan rendered as a Lovense body
         // equals the body decide() has always produced.
         let intents = [
-            function(25),
-            pattern(vec![3, 99, 20], 250),
+            function(20),
+            pattern(vec![3, 20, 20], 250),
             OutputIntent::Preset(PresetIntent {
                 name: "wave".to_string(),
                 time_sec: 9,
@@ -1161,21 +1207,41 @@ mod step2_tests {
     }
     #[test]
     fn newest_actions_obey_ceiling_and_feature_maximum() {
-        for (action, ceiling, want) in [
-            ("Depth", 20, 3),
-            ("Depth", 1, 1),
-            ("Stroke", 20, 20),
-            ("Stroke", 0, 0),
-        ] {
-            let p = decide_plan(
-                &snapshot(ceiling),
-                &intent(action, 101, 5),
-                &TargetCaps::lovense(),
-            )
-            .unwrap();
-            assert_eq!(lovense_wire(&p).1["strength"], want);
-            assert!(p.clamped());
+        // Above the ceiling both new actions refuse outright (Owner
+        // ruling 2026-11-29) — at a high ceiling and at a low one.
+        for (action, ceiling) in [("Depth", 20), ("Depth", 1), ("Stroke", 20), ("Stroke", 0)] {
+            assert_eq!(
+                decide_plan(
+                    &snapshot(ceiling),
+                    &intent(action, 101, 5),
+                    &TargetCaps::lovense()
+                )
+                .unwrap_err()
+                .code,
+                ErrorCode::OverCeiling,
+                "{action} at ceiling {ceiling}"
+            );
         }
+        // Within the ceiling the feature maximum still clamps: Depth
+        // tops out at 3 however high the in-ceiling request.
+        let p = decide_plan(
+            &snapshot(20),
+            &intent("Depth", 10, 5),
+            &TargetCaps::lovense(),
+        )
+        .unwrap();
+        assert_eq!(lovense_wire(&p).1["strength"], 3);
+        assert!(p.clamped());
+        // Stroke's own range runs to 100, so an in-ceiling request
+        // passes at exactly the asked strength.
+        let p = decide_plan(
+            &snapshot(20),
+            &intent("Stroke", 15, 5),
+            &TargetCaps::lovense(),
+        )
+        .unwrap();
+        assert_eq!(lovense_wire(&p).1["strength"], 15);
+        assert!(!p.clamped());
     }
     // Adversarial (2).
     #[test]
@@ -1218,7 +1284,10 @@ mod step2_tests {
     #[test]
     fn reported_maximum_cannot_expand_the_documented_range() {
         let caps = TargetCaps::new(vec![("Depth".into(), 255)], false);
-        let plan = decide_plan(&snapshot(20), &intent("Depth", 99, 5), &caps).unwrap();
+        // 10 is within the ceiling (20) but above Depth's documented
+        // range: the wire carries the documented 3, never the reported
+        // 255 and never the requested 10.
+        let plan = decide_plan(&snapshot(20), &intent("Depth", 10, 5), &caps).unwrap();
         assert_eq!(lovense_wire(&plan).1["strength"], 3);
     }
 }

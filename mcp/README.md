@@ -37,16 +37,19 @@ it binds **every** provider, enforced by the same code:
   state, and arming is always the explicit `lovense_arm` tool call —
   never a side effect of connecting, discovering, or a prior session.
 - **One pure `decide()` gate.** Every output on any provider passes
-  through it exactly once. It validates, clamps, and plans; Lovense
-  wire bodies are constructed inside it, and providers execute only
-  gate-approved plans — a provider never sees a raw intent. A deny is
-  final, and no tool schema carries an override parameter.
-- **Ceiling clamped in code.** The configured intensity ceiling
-  (default 20) clamps every outbound strength — a function strength
-  and each value inside a pattern strength list — and a target's own
-  range clamps further where narrower (Lovense Pump, Depth: 3; a
-  Buttplug device's reported range). Results report the effective
-  values actually sent.
+  through it exactly once. It validates, plans, and refuses what it
+  must; Lovense wire bodies are constructed inside it, and providers
+  execute only gate-approved plans — a provider never sees a raw
+  intent. A deny is final, and no tool schema carries an override
+  parameter.
+- **Ceiling enforced in code.** The configured intensity ceiling
+  (default 20) refuses every outbound strength above it — a function
+  strength, and each value inside a pattern strength list (one
+  over-ceiling value refuses the whole pattern) — and nothing is
+  sent. Within the ceiling, a target's own range clamps further
+  where narrower (Lovense Pump, Depth: 3; a Buttplug device's
+  reported range). Results report the effective values actually
+  sent.
 - **Capabilities are data, and they bind.** A unified device reports
   what it can do; asking it for a feature it does not offer — or a
   Lovense preset aimed at a Buttplug device — is a typed
@@ -84,8 +87,8 @@ is refused with -32022; newline-delimited JSON-RPC on stdio):
 | `ache_device` | One device by unified id, with its full capability list. Absence is `device_not_found`; a provider that cannot look says so instead. |
 | `lovense_arm` | Arm the master toggle (every provider). Refuses without any target. Starts no output by itself. |
 | `lovense_disarm` | Master off; active output is zeroed on every provider synchronously first. |
-| `lovense_function` | One function, one strength, bounded duration. Gate-clamped; result reports effective values. With a `device` argument (unified id) it routes to that device on its provider and plans against its reported capabilities; without one it is the original Lovense call. |
-| `lovense_pattern` | A pattern built from validated parts: feature letters `v r p t f s d o`, interval strictly above 100 ms, at most 50 strengths (each clamped). A raw rule string is never accepted. On a Buttplug device the provider steps the sequence itself and zeroes what it drove at the end. |
+| `lovense_function` | One function, one strength, bounded duration. Gate-checked: above the ceiling refused outright, within it clamped to the target's range; result reports effective values. With a `device` argument (unified id) it routes to that device on its provider and plans against its reported capabilities; without one it is the original Lovense call. |
+| `lovense_pattern` | A pattern built from validated parts: feature letters `v r p t f s d o`, interval strictly above 100 ms, at most 50 strengths (any above the ceiling refuses the pattern). A raw rule string is never accepted. On a Buttplug device the provider steps the sequence itself and zeroes what it drove at the end. |
 | `lovense_preset` | A built-in Remote app preset (`pulse`, `wave`, `fireworks`, `earthquake`); other names are refused. Presets exist on the Lovense routes (local and Server API): a `device` naming a Buttplug device is refused `capability_unsupported`. |
 | `lovense_stop` | Panic zero across every provider: synchronous, idempotent, latching, always available. |
 | `ache_pairing` | The Server API provider's pairing surface. `action: "status"` reports pairing state — whether the developer token and the paired user id are present in the password store (presence only, never a value). `action: "request_qr"` asks Lovense for a QR code for the Owner to scan in Lovense Remote: an explicit act that pairs nothing by itself and can cause no device output. Pairing completes in the app; the resulting user id is placed in the password store as the final step. A disabled provider refuses with `provider_unavailable`. |
@@ -141,12 +144,12 @@ Annotations: readOnlyHint=false, destructiveHint=false, idempotentHint=true.
 
 ### `lovense_function`
 
-Run one function at one strength for a bounded duration. Requires the armed state. The strength is clamped in code to the configured ceiling and the feature's own range; the result reports the effective values actually sent.
+Run one function at one strength for a bounded duration. Requires the armed state. A strength above the configured ceiling is refused outright — nothing is sent; within the ceiling the strength is clamped in code to the feature's own range, and the result reports the effective values actually sent.
 
 Inputs:
 - `device` (string): Unified device id from ache_devices (e.g. "buttplug:0" or "lovense:<toy id>"). When given, it selects the target device and its provider, the gate plans against that device's reported capabilities, and `toy` is ignored.
 - `feature*` (string): The function to run.
-- `strength*` (integer): Requested strength; clamped to the ceiling and the feature range before it reaches the wire.
+- `strength*` (integer): Requested strength; refused if above the ceiling, otherwise clamped to the feature range before the wire.
 - `time_sec*` (integer): Duration in seconds. Bounded: indefinite output does not exist here.
 - `toy` (string): Toy id from lovense_toys; omit to target every toy.
 
@@ -154,13 +157,13 @@ Annotations: readOnlyHint=false, destructiveHint=false, idempotentHint=false.
 
 ### `lovense_pattern`
 
-Run a pattern: a strength sequence stepped at a fixed interval. Requires the armed state. The rule is built by the server from validated parts — feature letters from v r p t f s d o, an interval strictly above 100 ms, at most 50 strengths, each clamped to the ceiling in code.
+Run a pattern: a strength sequence stepped at a fixed interval. Requires the armed state. The rule is built by the server from validated parts — feature letters from v r p t f s d o, an interval strictly above 100 ms, at most 50 strengths; any strength above the ceiling refuses the whole pattern in code.
 
 Inputs:
 - `device` (string): Unified device id from ache_devices (e.g. "buttplug:0" or "lovense:<toy id>"). When given, it selects the target device and its provider, the gate plans against that device's reported capabilities, and `toy` is ignored.
 - `features` (string): Feature letters (v r p t f s d o). Omit or empty for all functions.
 - `interval_ms*` (integer): Step interval in milliseconds, strictly above 100.
-- `strengths*` (array): One strength per step; each is clamped to the ceiling.
+- `strengths*` (array): One strength per step; any step above the ceiling refuses the pattern.
 - `time_sec*` (integer): Duration in seconds. Bounded: indefinite output does not exist here.
 - `toy` (string): Toy id from lovense_toys; omit to target every toy.
 
@@ -244,7 +247,7 @@ transport = "mock"        # "mock" | "real"
 host = ""                 # bare hostname or IPv4; empty = no target
 port = 20010              # 1..=65535 (the app's HTTPS port is usually 30010)
 use_https = false
-intensity_ceiling = 20    # 0..=20; clamps every outbound strength in code
+intensity_ceiling = 20    # 0..=20; refuses every outbound strength above it in code
 watchdog_secs = 5         # 1..=60; silence window while output is active
 
 [buttplug]

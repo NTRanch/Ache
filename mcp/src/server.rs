@@ -1777,7 +1777,7 @@ pub(crate) fn tool_list() -> Value {
         "description": "Run one program: a loaded `session`, or a loaded `pattern` on one \
             `device` (+ `function` for a Generic pattern), or a loaded `pack` on one TCode \
             `device`. Requires the armed state. Every command the program proposes passes \
-            the decide() gate at emission time (ceiling clamp, per-axis windows and slew); \
+            the decide() gate at emission time (ceiling refusal, per-axis windows and slew); \
             feature lanes evaluate every 250 ms, TCode axes stream at 50 Hz. Heartbeat \
             required: tool-call silence past the watchdog window zeroes everything. One \
             program at a time; stop active output first. Stop with ache_program_stop or \
@@ -1880,9 +1880,10 @@ pub(crate) fn tool_list() -> Value {
         {
             "name": "lovense_function",
             "description": "Run one function at one strength for a bounded duration. \
-                Requires the armed state. The strength is clamped in code to the configured \
-                ceiling and the feature's own range; the result reports the effective \
-                values actually sent.",
+                Requires the armed state. A strength above the configured ceiling is \
+                refused outright — nothing is sent; within the ceiling the strength is \
+                clamped in code to the feature's own range, and the result reports the \
+                effective values actually sent.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1894,8 +1895,8 @@ pub(crate) fn tool_list() -> Value {
                     "strength": {
                         "type": "integer",
                         "minimum": 0,
-                        "description": "Requested strength; clamped to the ceiling and the \
-                            feature range before it reaches the wire."
+                        "description": "Requested strength; refused if above the ceiling, \
+                            otherwise clamped to the feature range before the wire."
                     },
                     "time_sec": time_argument.clone(),
                     "toy": toy_argument.clone(),
@@ -1917,7 +1918,8 @@ pub(crate) fn tool_list() -> Value {
             "description": "Run a pattern: a strength sequence stepped at a fixed interval. \
                 Requires the armed state. The rule is built by the server from validated \
                 parts — feature letters from v r p t f s d o, an interval strictly above \
-                100 ms, at most 50 strengths, each clamped to the ceiling in code.",
+                100 ms, at most 50 strengths; any strength above the ceiling refuses \
+                the whole pattern in code.",
             "inputSchema": {
                 "type": "object",
                 "properties": {
@@ -1937,7 +1939,7 @@ pub(crate) fn tool_list() -> Value {
                         "items": { "type": "integer", "minimum": 0 },
                         "minItems": 1,
                         "maxItems": 50,
-                        "description": "One strength per step; each is clamped to the ceiling."
+                        "description": "One strength per step; any step above the ceiling refuses the pattern."
                     },
                     "time_sec": time_argument.clone(),
                     "toy": toy_argument.clone(),
@@ -2434,14 +2436,25 @@ mod tests {
     }
 
     #[test]
-    fn function_over_ceiling_is_clamped_on_the_wire_and_reported() {
+    fn function_over_ceiling_is_refused_and_nothing_is_sent() {
+        // The G4 adversarial case under the Owner ruling 2026-11-29:
+        // armed, over-ceiling — the answer is a refusal and the wire
+        // stays silent. No execution at the ceiling, no actuation.
         let mock = MockTransport::new();
         let sent = mock.sent_log();
         let server = Server::new(Config::default(), Some(Box::new(mock)));
         arm(&server);
-        let (ran, is_error) = payload(&call(&server, "lovense_function", function_args(25)));
+        let (error, is_error) = payload(&call(&server, "lovense_function", function_args(25)));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "over_ceiling");
+        assert!(
+            sent.lock().unwrap().is_empty(),
+            "an over-ceiling refusal must not move any device"
+        );
+        // Control: a request AT the ceiling still executes as asked.
+        let (ran, is_error) = payload(&call(&server, "lovense_function", function_args(20)));
         assert!(!is_error);
-        assert_eq!(ran["gate"]["clamped"], true);
+        assert_eq!(ran["gate"]["clamped"], false);
         assert_eq!(ran["effective"]["strength"], 20);
         assert_eq!(sent.lock().unwrap()[0]["action"], "Vibrate:20");
     }
@@ -2460,13 +2473,22 @@ mod tests {
     }
 
     #[test]
-    fn pattern_strengths_clamp_per_value_on_the_wire() {
+    fn pattern_with_an_over_ceiling_value_is_refused_wholesale() {
         let mock = MockTransport::new();
         let sent = mock.sent_log();
         let server = Server::new(Config::default(), Some(Box::new(mock)));
         arm(&server);
+        // One value over the ceiling refuses the whole pattern: the
+        // in-range 3 is NOT executed on its own (2026-11-29 ruling).
         let args =
             json!({"features": "v", "interval_ms": 500, "strengths": [3, 99], "time_sec": 2});
+        let (error, is_error) = payload(&call(&server, "lovense_pattern", args));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "over_ceiling");
+        assert!(sent.lock().unwrap().is_empty());
+        // Control: every value within the ceiling executes as asked.
+        let args =
+            json!({"features": "v", "interval_ms": 500, "strengths": [3, 20], "time_sec": 2});
         let (ran, is_error) = payload(&call(&server, "lovense_pattern", args));
         assert!(!is_error);
         assert_eq!(ran["effective"]["strengths"], json!([3, 20]));
@@ -3044,13 +3066,13 @@ mod tests {
     }
 
     #[test]
-    fn pattern_on_a_buttplug_device_executes_the_clamped_plan() {
+    fn pattern_on_a_buttplug_device_executes_the_planned_values() {
         let (server, executed, ..) = unified();
         arm(&server);
-        let args = json!({"features": "v", "interval_ms": 500, "strengths": [30, 5], "time_sec": 4, "device": "buttplug:0"});
+        let args = json!({"features": "v", "interval_ms": 500, "strengths": [20, 5], "time_sec": 4, "device": "buttplug:0"});
         let (ran, is_error) = payload(&call(&server, "lovense_pattern", args));
         assert!(!is_error);
-        assert_eq!(ran["gate"]["clamped"], true);
+        assert_eq!(ran["gate"]["clamped"], false);
         assert_eq!(ran["effective"]["strengths"], json!([20, 5]));
         let executed = executed.lock().unwrap();
         match &executed[0] {
@@ -3058,7 +3080,7 @@ mod tests {
                 assert_eq!(
                     strengths,
                     &vec![20, 5],
-                    "the plan carries clamped values only"
+                    "the plan carries the gate's values only"
                 );
             }
             other => panic!("expected a pattern plan, got {other:?}"),
@@ -3141,17 +3163,18 @@ mod tests {
             assert_eq!(legacy["error"]["code"], "request_invalid");
             assert_eq!(unified["error"]["code"], "request_invalid");
         }
-        // Clamping parity: 25 becomes the same effective 20 on both.
+        // Ceiling parity (2026-11-29 ruling): 25 is refused with the
+        // same code on both paths, and neither path executes anything.
         let (legacy, _) = payload(&call(&server, "lovense_function", function_args(25)));
         let (unified, _) = payload(&call(
             &server,
             "lovense_function",
             json!({"feature": "Vibrate", "strength": 25, "time_sec": 5, "device": "buttplug:1"}),
         ));
-        assert_eq!(legacy["effective"]["strength"], 20);
-        assert_eq!(unified["effective"]["strength"], 20);
-        // Only the two allowed calls ever executed anywhere.
-        assert_eq!(executed.lock().unwrap().len(), 1);
+        assert_eq!(legacy["error"]["code"], "over_ceiling");
+        assert_eq!(unified["error"]["code"], "over_ceiling");
+        // Nothing in this whole battery ever executed anywhere.
+        assert_eq!(executed.lock().unwrap().len(), 0);
     }
 
     #[test]
@@ -3404,18 +3427,18 @@ mod tests {
         let (body, is_error) = payload(&call(
             &server,
             "lovense_function",
-            json!({"feature": "Vibrate", "strength": 99, "time_sec": 5,
+            json!({"feature": "Vibrate", "strength": 15, "time_sec": 5,
                     "device": "serverapi:fixture-lush"}),
         ));
         assert!(!is_error, "{body}");
         assert_eq!(body["provider"], "serverapi");
-        assert_eq!(body["effective"]["strength"], 20);
-        assert_eq!(body["gate"]["clamped"], true);
+        assert_eq!(body["effective"]["strength"], 15);
+        assert_eq!(body["gate"]["clamped"], false);
         {
             let bodies = bodies(&fixture);
             assert_eq!(bodies.len(), 1);
             assert_eq!(bodies[0]["command"], "Function");
-            assert_eq!(bodies[0]["action"], "Vibrate:20");
+            assert_eq!(bodies[0]["action"], "Vibrate:15");
             assert_eq!(bodies[0]["toy"], "fixture-lush");
             assert_eq!(bodies[0]["token"], "fixture-token");
             assert_eq!(bodies[0]["uid"], "fixture-uid");
@@ -4122,9 +4145,15 @@ mod score_tests {
         );
     }
     #[test]
-    fn validation_ceiling_applies_to_every_part() {
-        let plan = decide_score(&snapshot(true, 6), &parts(1), &targets()).unwrap();
-        for (part, expected) in plan.iter().zip([4, 6, 6, 6]) {
+    fn validation_ceiling_refuses_the_whole_score() {
+        // Ceiling 6 against part levels 4/8/12/16: the over-ceiling
+        // segments refuse the score atomically (Owner ruling
+        // 2026-11-29) — no part is planned at a clamped strength.
+        let error = decide_score(&snapshot(true, 6), &parts(1), &targets()).unwrap_err();
+        assert!(format!("{error:?}").contains("OverCeiling"), "{error:?}");
+        // Control: at a ceiling of 20 every part plans at its asked level.
+        let plan = decide_score(&snapshot(true, 20), &parts(1), &targets()).unwrap();
+        for (part, expected) in plan.iter().zip([4, 8, 12, 16]) {
             assert!(
                 matches!(part.segments[0], AllowedOutput::Function {strength, ..} if strength == expected)
             );
@@ -4234,16 +4263,24 @@ mod score_tests {
         server.stop().unwrap();
     }
     #[test]
-    fn validation_tool_returns_clamped_plan_with_one_new_surface() {
+    fn validation_tool_refuses_an_over_ceiling_plan() {
         let (mut server, fixture, _) = setup();
         server.config.intensity_ceiling = 2;
+        // Level 12 against a ceiling of 2: since the 2026-11-29 ruling
+        // the score is refused, never planned at a clamped strength.
         let result = server.dispatch_call("ache_score_start", Some(json!({"parts": [
             {"device": "buttplug:Flexer", "segments": [{"action": "Fingering", "level": 12, "duration": 1}]}]}))).unwrap();
-        assert_eq!(result["isError"], false);
+        assert_eq!(result["isError"], true);
         let body: Value =
             serde_json::from_str(result["content"][0]["text"].as_str().unwrap()).unwrap();
-        assert_eq!(body["parts"][0]["segments"][0]["effective"]["strength"], 2);
-        assert_eq!(body["parts"][0]["segments"][0]["clamped"], true);
+        assert!(
+            body["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("OverCeiling"),
+            "{body}"
+        );
+        assert!(!server.score_running(), "a refused score never starts");
         // 1.4.0: the four ache_program_* tools append after the twelve.
         assert_eq!(TOOL_NAMES.len(), 16);
         server.stop().unwrap();
@@ -4583,7 +4620,7 @@ mod rumble_tests {
     }
 
     #[test]
-    fn the_global_ceiling_clamps_rumble_like_any_output() {
+    fn the_global_ceiling_refuses_rumble_like_any_output() {
         let (server, executed, _) = rig(Config {
             rumble: rumble_config(100),
             intensity_ceiling: 8,
@@ -4593,12 +4630,16 @@ mod rumble_tests {
         server.rumble_ingest(&line(1.0, 0.0, 1), 0).unwrap();
         let report = server.rumble_tick(0).unwrap();
         assert_eq!(report[0]["requested"], 20);
-        assert_eq!(report[0]["gate"]["clamped"], true);
-        assert_eq!(report[0]["effective"]["strength"], 8);
-        let AllowedOutput::Function { strength, .. } = &executed.lock().unwrap()[0] else {
-            panic!("a function plan");
-        };
-        assert_eq!(*strength, 8);
+        assert_eq!(report[0]["gate"]["decision"], "deny");
+        assert_eq!(report[0]["error"]["code"], "over_ceiling");
+        // Nothing moved at the ceiling or anywhere near it: the only
+        // executions the tick may contain are zero-strength.
+        for plan in executed.lock().unwrap().iter() {
+            let AllowedOutput::Function { strength, .. } = plan else {
+                panic!("a function plan");
+            };
+            assert_eq!(*strength, 0);
+        }
     }
 
     #[test]
