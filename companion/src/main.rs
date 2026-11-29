@@ -178,6 +178,46 @@ fn fmt_output(v: &Value, watchdog_secs: Option<u64>) -> String {
     lines.join("\n")
 }
 
+fn yes_no(v: &Value, key: &str) -> &'static str {
+    match v.get(key).and_then(Value::as_bool) {
+        Some(true) => "yes",
+        Some(false) => "no",
+        None => "not reported",
+    }
+}
+
+/// T3: ache_pairing status — presence flags only; ache never returns a
+/// credential value and the companion never asks for one.
+fn fmt_pairing(v: &Value) -> String {
+    let mut lines = vec![
+        format!("Server API provider enabled: {}", yes_no(v, "enabled")),
+        format!("Developer token present: {}", yes_no(v, "token_present")),
+        format!("User id present: {}", yes_no(v, "uid_present")),
+        format!("Paired: {}", yes_no(v, "paired")),
+        format!("QR code issued: {}", yes_no(v, "qr_issued")),
+    ];
+    if let Some(n) = v.get("note").and_then(Value::as_str).filter(|n| !n.is_empty()) {
+        lines.push(n.to_string());
+    }
+    lines.join("\n")
+}
+
+/// T3: ache_pairing request_qr — the invitation exactly as ache returned it.
+fn fmt_qr(v: &Value) -> String {
+    let mut lines = vec!["QR code issued by Lovense through ache. It is an invitation: it pairs nothing by itself.".to_string()];
+    match v.pointer("/qr/qr_code").and_then(Value::as_str) {
+        Some(q) => lines.push(q.to_string()),
+        None => lines.push("ache's reply carried no QR code.".into()),
+    }
+    if let Some(c) = v.pointer("/qr/code").and_then(Value::as_str) {
+        lines.push(format!("Code: {c}"));
+    }
+    if let Some(n) = v.get("note").and_then(Value::as_str) {
+        lines.push(n.to_string());
+    }
+    lines.join("\n")
+}
+
 fn fmt_devices(v: &Value) -> String {
     match v.get("devices").and_then(Value::as_array) {
         Some(list) => {
@@ -220,6 +260,8 @@ enum Call {
     Disarm,
     /// a device output call (patterns, power) — its reply is ache's gate verdict
     Output,
+    Pairing,
+    Qr,
 }
 
 struct Pending {
@@ -409,6 +451,7 @@ fn panel_actions(hex: i32, armed: Option<bool>) -> Vec<(&'static str, bool)> {
     match hex {
         HEX_STATUS => master_actions(armed),
         HEX_PATTERNS => (0..5).filter_map(pattern_call).map(|(label, _, _)| (label, false)).collect(),
+        HEX_PAIRING => vec![("Request QR code", false)],
         _ => vec![],
     }
 }
@@ -436,7 +479,10 @@ fn open_panel(ui: &AppWindow, s: &mut Ui, hex: i32, mcp: &McpHandle) {
             &panel_actions(HEX_PATTERNS, s.armed),
         ),
         HEX_POWER => set_panel(ui, "Power (intensity)", "Mapped to ache tool lovense_function.\n\nNot wired yet — no call was made.", 0, &[]),
-        HEX_PAIRING => set_panel(ui, "Pairing", "Mapped to ache tool ache_pairing.\n\nNot wired yet — no call was made.", 0, &[]),
+        HEX_PAIRING => {
+            set_panel(ui, "Pairing", "Asking ache…", 0, &[]);
+            s.pending.push(Pending { gen, call: Call::Pairing, rx: mcp.call("ache_pairing", json!({"action": "status"})) });
+        }
         _ => {}
     }
     ui.set_footer(s.footer().into());
@@ -513,6 +559,8 @@ fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpH
                 set_panel(ui, "Device status", "Asking ache…", 0, &[]);
                 s.pending.push(Pending { gen: s.gen, call: Call::Status, rx: mcp.call("lovense_status", json!({})) });
             }
+            Call::Pairing => set_panel(ui, "Pairing", &fmt_pairing(&v), 0, &panel_actions(HEX_PAIRING, s.armed)),
+            Call::Qr => set_panel(ui, "Pairing", &fmt_qr(&v), 0, &panel_actions(HEX_PAIRING, s.armed)),
             Call::Output => {
                 let title = ui.get_panel_title();
                 set_panel(ui, &title, &fmt_output(&v, s.watchdog_secs), 0, &panel_actions(s.panel_hex, s.armed));
@@ -543,6 +591,13 @@ fn panel_action(ui: &AppWindow, s: &mut Ui, index: i32, mcp: &McpHandle) {
         s.gen += 1;
         set_panel(ui, "Patterns", &format!("{label}: asking ache…"), 0, &[]);
         s.pending.push(Pending { gen: s.gen, call: Call::Output, rx: mcp.call(tool, args) });
+        return;
+    }
+    if s.panel_hex == HEX_PAIRING && index == 0 {
+        // an explicit operator act: an invitation, never device output
+        s.gen += 1;
+        set_panel(ui, "Pairing", "Asking ache for a QR code…", 0, &[]);
+        s.pending.push(Pending { gen: s.gen, call: Call::Qr, rx: mcp.call("ache_pairing", json!({"action": "request_qr"})) });
     }
 }
 
@@ -960,6 +1015,29 @@ mod tests {
         }
         // adversarial: out-of-range indices make no call at all
         assert!(pattern_call(5).is_none() && pattern_call(-1).is_none());
+    }
+
+    #[test]
+    fn pairing_panel_shows_presence_flags_only() {
+        let st = json!({"provider": "serverapi", "enabled": false, "token_present": false,
+                        "uid_present": true, "paired": false, "qr_issued": false, "note": "disabled in config"});
+        let t = fmt_pairing(&st);
+        assert!(t.contains("Server API provider enabled: no"));
+        assert!(t.contains("User id present: yes"));
+        assert!(t.ends_with("disabled in config"));
+        // adversarial: a flag ache did not report is not shown as "no"
+        assert!(fmt_pairing(&json!({})).contains("Paired: not reported"));
+    }
+
+    #[test]
+    fn qr_panel_never_invents_a_code() {
+        let ok = json!({"qr": {"qr_code": "https://example.invalid/qr.png", "code": "1234"}, "note": "scan in Remote"});
+        let t = fmt_qr(&ok);
+        assert!(t.contains("https://example.invalid/qr.png") && t.contains("Code: 1234"));
+        // adversarial: a reply without a code says so, it is not dressed up
+        let t = fmt_qr(&json!({"qr": {}}));
+        assert!(t.contains("carried no QR code") && !t.contains("Code:"));
+        assert_eq!(panel_actions(HEX_PAIRING, Some(true)), vec![("Request QR code", false)]);
     }
 
     #[test]
