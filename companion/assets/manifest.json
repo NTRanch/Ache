@@ -9,19 +9,19 @@
  "clips": {
   "idle.t1": {
    "frames": 96,
-   "freeze_sha256": "40f1df0c8f4dc3d3f3957eb41903cab65325fe6e1e66282a1b7da0e17304efb9",
+   "freeze_sha256": "fb1c034b50ca6ee96b339807ef397513b45ef943297d0abad680f6bb153bc2c5",
    "rig": "3851eebd1050123f4e9a21b0e045f6559cfe581db04d60c3bf17b5ad75bf4bf2",
    "source": "lana/companion/idle.t1"
   },
   "finger_gun.t1": {
    "frames": 48,
-   "freeze_sha256": "ce7b6617be7bf92063c5127ba8ac935006a7259ceaef6714555b2b3d606f6d8c",
+   "freeze_sha256": "69de639c38cfe855a6d2a25a290bfa5d488d40187d968338be79359c8d2492f3",
    "rig": "3851eebd1050123f4e9a21b0e045f6559cfe581db04d60c3bf17b5ad75bf4bf2",
    "source": "lana/companion/finger_gun.t1"
   },
   "look.t1": {
    "source": "lana/companion/look.t1",
-   "freeze_sha256": "9d5c078a3a53b0ab9bafc2bbf3c460e2f220ac35943ae446ade19265fb5d97e6",
+   "freeze_sha256": "30cb434035f531c7b640425669120fdbfce1bb7b3f5a7754586156824fcb5b4e",
    "rig": "3851eebd1050123f4e9a21b0e045f6559cfe581db04d60c3bf17b5ad75bf4bf2",
    "frames": 96,
    "stops_milli": [

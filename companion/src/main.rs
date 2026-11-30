@@ -50,7 +50,8 @@ const GUN_FRAMES: i32 = 48;
 const GUN_FIRE_FRAME: i32 = 21;
 const FRAME_MS: u128 = 42;
 
-// Ruling (b) pointer tracking: look.t1 (freeze 9d5c078a…) rendered at five
+// Ruling (b) pointer tracking: look.t1 (freeze 9d5c078a… at ruling time;
+// re-frozen to 30cb4340… by the clip census repair, 2026-11-30) rendered at five
 // yaw stops over the idle loop; stop 0 is the idle strip itself (pixel-equal,
 // run-2 control). She shows only real renders — no tilt, warp or crossfade.
 const LOOK_STOPS: [f32; 5] = [-1.0, -0.5, 0.0, 0.5, 1.0];
