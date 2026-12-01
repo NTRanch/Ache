@@ -110,12 +110,19 @@ Buttplug provider.
 | [Osci 3](https://lovense.store/) | Vibrate + Oscillate — warming is app-only | GM + BLE |
 | [Mini Sex Machine](https://lovense.store/) | Oscillate | GM + BLE |
 | [Ferri Reserve](https://lovense.store/) | Vibrate | GM + BLE |
+| [Hush](https://lovense.store/) | Vibrate | GM + BLE |
+| [Tenera](https://lovense.store/) | Suction on GM; the named BLE definition models vibration only | GM + BLE |
 
 Storefront models (below the developer-program 24 in the table)
 link to the Lovense store; per-toy control detail is in the
 coverage research behind [TOYS.md](TOYS.md). Solace Pro is covered
 by the same gate vocabulary (Position / Stroke / Depth) and is
-driven wherever it reports those functions.
+driven wherever it reports those functions. Hush and Tenera are
+earlier models the IoST expansion census (2026-11-30) found
+missing from this table; both are named in the embedded BLE
+configuration — Hush with its full (vibration) capability, Tenera
+modelling vibration only on BLE, its suction reporting on the GM
+routes instead.
 
 ### Other brands over BLE (embedded Buttplug provider)
 
