@@ -9,6 +9,13 @@
 # mode=defaults: the row rides the protocol default definition (census conf
 # was "(defaults)"); name is the default definition's name in the config.
 # mode=shadowed: the named entry exists in the pinned config file but is
+# Amendment 2026-11-30 (Phase 2 batch 2): row 163 (Love Distance Range)
+# lists identifier RANGE only. The pinned config also binds ORBIT to the
+# name "Love Distance Range", but ORBIT is the advertised identifier of
+# the distinct Love Distance Orbit (census row 162, class B1); batch 2
+# rebinds it in the supplemental layer, and mcp/tests/b1_catalogue.rs
+# carries the Orbit expectation. The census claim about the embedded
+# file stands as history in census.csv.
 # shadowed in the DCM by an identifier collision (see the batch record).
 1	Amorelie Joy	Boogie	amorelie-joy	named	Amorelie Joy Boogie	vibrate	4D06			
 2	Amorelie Joy	Cha-Cha	amorelie-joy	named	Amorelie Joy Cha-Cha	vibrate	4D05			
@@ -145,7 +152,7 @@
 159	Love Distance	Grasp	lovedistance	named	Love Distance Grasp	vibrate	GRASP			
 160	Love Distance	Join G	lovedistance	named	Love Distance Join G	vibrate	JOIN G			
 161	Love Distance	Mag	lovedistance	named	Love Distance Mag	vibrate	MAG			
-163	Love Distance	Range	lovedistance	named	Love Distance Range	vibrate	ORBIT;RANGE			
+163	Love Distance	Range	lovedistance	named	Love Distance Range	vibrate	RANGE			
 164	Love Distance	Reach	lovedistance	named	Love Distance Reach	vibrate	REACH			
 165	Love Distance	Reach G	lovedistance	named	Love Distance Reach G	vibrate	REACH G			
 166	Love Distance	Receive	lovedistance	named	Love Distance Receive	vibrate	RECEIVE			

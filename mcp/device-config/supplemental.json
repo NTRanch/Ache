@@ -1179,6 +1179,31 @@
             }
           }
         ]
+      },
+      "lovedistance": {
+        "configurations": [
+          {
+            "features": [
+              {
+                "id": "f7d1d203-907e-4ecc-8f07-b13662863dee",
+                "index": 0,
+                "output": {
+                  "vibrate": {
+                    "value": [
+                      0,
+                      121
+                    ]
+                  }
+                }
+              }
+            ],
+            "id": "8113d339-8af3-4256-abed-46976420dc1b",
+            "identifier": [
+              "ORBIT"
+            ],
+            "name": "Love Distance Orbit"
+          }
+        ]
       }
     }
   }
