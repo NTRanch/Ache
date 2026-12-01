@@ -286,6 +286,11 @@ impl Device {
             Some("Lovense Osci" | "Lovense Osci 2") => Some("Oscillate"),
             Some("Lovense Vulse") => Some("Thrusting"),
             Some("Lovense Tenera 2") => Some("Suction"),
+            // The original Tenera is named in the pinned config
+            // (identifier Q) but its definition models vibration
+            // only; its suction is a GM-route function (IoST
+            // expansion census row 195).
+            Some("Lovense Tenera") => Some("Suction"),
             // Generic enumeration cannot identify Tenera 2. Report the
             // limitation without claiming which physical toy connected.
             Some("Lovense Device") => {
@@ -908,6 +913,7 @@ mod step2_tests {
             ("Lovense Osci 2", "Oscillate"),
             ("Lovense Vulse", "Thrusting"),
             ("Lovense Tenera 2", "Suction"),
+            ("Lovense Tenera", "Suction"),
         ] {
             let json = device(model, vec![cap("Vibrate", 20)]).to_json();
             assert_eq!(json["route_reductions"][0]["dropped_features"][0], missing);
@@ -1290,5 +1296,143 @@ mod for_her_tests {
         let hashes = [replay_once(), replay_once(), replay_once()];
         println!("for_her replay fnv1a64: {:016x} x3", hashes[0]);
         assert!(hashes.iter().all(|hash| *hash == hashes[0]));
+    }
+}
+
+// origin_lane: ntranch; content_label: nsfw
+// Evidence: IoST expansion census 2026-11-30 rows 181 (Hush) and 195
+// (Tenera) — the Lovense delta of ache growth Phase 2 batch 1;
+// pinned buttplug_server_device_config 12.0.1 lovense.yml (named
+// definitions "Lovense Hush" identifier Z and "Lovense Tenera"
+// identifier Q, both inheriting the vibrate-only protocol defaults).
+// Mock/fixture tests only.
+#[cfg(test)]
+mod growth_batch1_tests {
+    use super::*;
+    use crate::decide::{FunctionIntent, decide_plan};
+
+    fn toy(name: &str, toy_type: &str, functions: Option<Vec<String>>) -> Toy {
+        Toy {
+            id: "growth-batch1".into(),
+            name: name.into(),
+            toy_type: Some(toy_type.into()),
+            battery: Some(64),
+            functions,
+        }
+    }
+    fn snapshot() -> GateSnapshot {
+        GateSnapshot {
+            armed: true,
+            target_configured: true,
+            ceiling: 20,
+        }
+    }
+    fn intent(action: &str) -> OutputIntent {
+        OutputIntent::Function(FunctionIntent {
+            feature: action.into(),
+            strength: 10,
+            time_sec: 5,
+            toy: None,
+        })
+    }
+    fn cap(feature: &str, max: u8) -> Capability {
+        Capability {
+            feature: feature.to_string(),
+            native: feature.to_string(),
+            max: Some(max),
+            steps: Some(20),
+        }
+    }
+    fn ble_device(model: &str, capabilities: Vec<Capability>) -> Device {
+        Device {
+            kind: Some(model.to_string()),
+            name: model.to_string(),
+            capabilities,
+            ..FakeButtplug::fixture_devices().remove(0)
+        }
+    }
+
+    // Validation.
+
+    #[test]
+    fn hush_reported_vibrate_maps_through_the_gate() {
+        let d = toy_to_device(&toy("Lovense Hush", "hush", Some(vec!["Vibrate".into()])));
+        assert_eq!(d.capability_source, "reported");
+        assert_eq!(d.caps().max_for("Vibrate"), Some(20));
+        assert!(decide_plan(&snapshot(), &intent("Vibrate"), &d.caps()).is_ok());
+        // Nothing beyond the reported set exists: an unreported
+        // function is refused by name.
+        assert_eq!(
+            decide_plan(&snapshot(), &intent("Suction"), &d.caps())
+                .unwrap_err()
+                .code,
+            ErrorCode::CapabilityUnsupported
+        );
+    }
+
+    #[test]
+    fn tenera_reported_suction_maps_through_the_gate() {
+        let d = toy_to_device(&toy(
+            "Lovense Tenera",
+            "tenera",
+            Some(vec!["Suction".into()]),
+        ));
+        assert_eq!(d.capability_source, "reported");
+        assert_eq!(d.caps().max_for("Suction"), Some(20));
+        assert!(decide_plan(&snapshot(), &intent("Suction"), &d.caps()).is_ok());
+        assert_eq!(
+            decide_plan(&snapshot(), &intent("Vibrate"), &d.caps())
+                .unwrap_err()
+                .code,
+            ErrorCode::CapabilityUnsupported
+        );
+    }
+
+    #[test]
+    fn tenera_ble_enumeration_reports_its_suction_reduction() {
+        // The named BLE definition models vibration only (the
+        // pinned config's defaults); the dropped suction is
+        // reported as data on the device, never silently.
+        let d = ble_device("Lovense Tenera", vec![cap("Vibrate", 20)]);
+        let json = d.to_json();
+        assert_eq!(
+            json["route_reductions"][0]["dropped_features"][0],
+            "Suction"
+        );
+        assert_eq!(json["route_reductions"][0]["evidence"], MAPPING_EVIDENCE);
+        // If a future configuration models suction on this route,
+        // the reduction disappears with the loss.
+        let restored = ble_device(
+            "Lovense Tenera",
+            vec![cap("Vibrate", 20), cap("Suction", 20)],
+        );
+        assert!(restored.reductions_json().is_empty());
+    }
+
+    #[test]
+    fn hush_ble_enumeration_reports_no_reduction() {
+        // Hush's physical capability is vibration; the named BLE
+        // definition models all of it, so nothing is dropped.
+        let d = ble_device("Lovense Hush", vec![cap("Vibrate", 20)]);
+        assert!(d.reductions_json().is_empty());
+    }
+
+    // Adversarial.
+
+    #[test]
+    fn delta_toys_with_unreported_functions_have_no_capabilities() {
+        for (name, toy_type) in [("Lovense Hush", "hush"), ("Lovense Tenera", "tenera")] {
+            let d = toy_to_device(&toy(name, toy_type, None));
+            assert_eq!(d.capability_source, "unreported");
+            assert!(d.capabilities.is_empty());
+            for action in ["Vibrate", "Suction"] {
+                assert_eq!(
+                    decide_plan(&snapshot(), &intent(action), &d.caps())
+                        .unwrap_err()
+                        .code,
+                    ErrorCode::CapabilityUnsupported
+                );
+            }
+        }
     }
 }
