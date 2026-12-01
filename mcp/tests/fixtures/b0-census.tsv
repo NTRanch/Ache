@@ -1,0 +1,334 @@
+# B0 catalogue census — expectation data for mcp/tests/b0_catalogue.rs
+# Source: IoST expansion census 2026-11-30 (census.csv, class B0 rows),
+# reconciled against buttplug_server_device_config 12.0.1 as built by
+# ache's provider construction (embedded + supplemental layer).
+# Columns: row, brand, device, protocol, mode, name, outputs, identifiers,
+# shadow_identifier, shadow_name, shadow_outputs.
+# mode=named: a base definition with this name exists in the protocol with
+# exactly these outputs, reachable under the listed identifiers.
+# mode=defaults: the row rides the protocol default definition (census conf
+# was "(defaults)"); name is the default definition's name in the config.
+# mode=shadowed: the named entry exists in the pinned config file but is
+# shadowed in the DCM by an identifier collision (see the batch record).
+1	Amorelie Joy	Boogie	amorelie-joy	named	Amorelie Joy Boogie	vibrate	4D06			
+2	Amorelie Joy	Cha-Cha	amorelie-joy	named	Amorelie Joy Cha-Cha	vibrate	4D05			
+3	Amorelie Joy	Move	amorelie-joy	named	Amorelie Joy Move	vibrate	4D02			
+4	Amorelie Joy	Salsa	amorelie-joy	named	Amorelie Joy Salsa	vibrate	4D07			
+5	Amorelie Joy	Shimmer	amorelie-joy	named	Amorelie Joy Shimmer	vibrate	4D01			
+6	Amorelie Joy	Shuffle	amorelie-joy	named	Amorelie Joy Shuffle	vibrate	4D04			
+8	COTR	The Cowgirl	cowgirl	named	The Cowgirl	rotate,vibrate	THE COWGIRL			
+9	COTR	The Cowgirl Cone	cowgirl-cone	named	The Cowgirl Cone	vibrate	;CG-CONE			
+10	COTR	The Unicorn	cowgirl	named	The Unicorn	rotate,vibrate	THE UNICORN			
+11	Fantasy Cup	Barnard	svakom-barnard	defaults	Fantasy Cup Barnard	oscillate,vibrate				
+12	Fantasy Cup	Theodore	svakom-v3	named	Fantasy Cup Theodore	rotate,vibrate	FK008A			
+13	Femometer	Lilac	magic-motion-1	named	Femometer Lilac	vibrate	FM-LILAC-101			
+15	FitCute	Kegel Rejuve	magic-motion-1	named	FitCute Kegel Rejuve	vibrate	Smart Bean3			
+24	G Vibe	Gballs 2	magic-motion-1	named	G Vibe Gballs 2	vibrate	Gballs2			
+26	Galaku	Rhino Prostate Massager	galaku	named	Galaku Rhino Prostate Massager	rotate,vibrate	G339			
+27	Galaku	Unicorn	galaku	named	Galaku Unicorn Butt Plug	vibrate	G335			
+35	Hismith	Sex Machine (App version)	hismith	named	Hismith Sex Machine	oscillate	1001			
+39	Hismith	Ukulele	hismith-mini	named	Hismith Ukulele	oscillate	1402			
+41	Honey Play Box	Anello	honeyplaybox	named	Honey Play Box Anello	vibrate	HPB-296			
+42	Honey Play Box	Cyrus	honeyplaybox	named	Honey Play Box Cyrus	oscillate,vibrate	HPB-399			
+43	Honey Play Box	Fortexa	honeyplaybox	named	Honey Play Box Fortexa	vibrate	HPB-437			
+44	Honey Play Box	Joi Thrust 2	honeyplaybox	named	Honey Play Box Joi Thrust 2	oscillate,rotate	HPB-376-1			
+45	Honey Play Box	Lili	honeyplaybox	named	Honey Play Box Lili	vibrate	HONEY-835			
+46	Honey Play Box	Melody	honeyplaybox	named	Honey Play Box Melody	vibrate	HPB-472			
+47	Honey Play Box	Oly	honeyplaybox	named	Honey Play Box Oly	vibrate	HPB-393			
+48	Honey Play Box	Oly 2	honeyplaybox	named	Honey Play Box Oly 2	vibrate	HPB-393-1			
+49	Honey Play Box	Pearl 2	honeyplaybox	named	Honey Play Box Pearl 2	vibrate	HPB-0520			
+50	Honey Play Box	Pleasure Pivot	honeyplaybox	named	Honey Play Box Pleasure Pivot	vibrate	HPB-398			
+52	Honey Play Box	Tressa	honeyplaybox	named	Honey Play Box Tressa	vibrate	HPB-DDT003			
+53	Honey Play Box	Trilux	honeyplaybox	named	Honey Play Box Trilux	vibrate	HPB-391			
+54	Honey Play Box	Vibrosa	honeyplaybox	named	Honey Play Box Vibrosa	vibrate	JXT002			
+56	JoyHub	Angela	joyhub	named	JoyHub Angela	vibrate	J-VibRipple			
+57	JoyHub	Black Bull	joyhub	named	JoyHub Black Bull	vibrate	J-BlackBull			
+58	JoyHub	Cherly	joyhub	named	JoyHub Cherly	oscillate,vibrate	J-Vbarbie3f			
+59	JoyHub	Cherly 2c	joyhub	named	JoyHub Cherly 2c	temperature,vibrate	J-CHERLY2c			
+60	JoyHub	Dallin	joyhub	named	JoyHub Dallin	oscillate,temperature,vibrate	J-Dallin			
+61	JoyHub	Deena	joyhub	named	JoyHub Deena	oscillate,vibrate	J-Dina			
+62	JoyHub	Dyllis	joyhub	named	JoyHub Dyllis	oscillate,temperature,vibrate	J-Dyllis			
+63	JoyHub	Edasich	joyhub	named	JoyHub Edasich	oscillate,temperature,vibrate	J-DukeDazzle2			
+64	JoyHub	ElixirEgg	joyhub	named	JoyHub ElixirEgg	vibrate	J-ElixirEgg			
+65	JoyHub	Euphoric	joyhub	named	JoyHub Euphoric	vibrate	J-Euphoric			
+66	JoyHub	Euphoric 2	joyhub	named	JoyHub Euphoric 2	oscillate,vibrate	J-Euphoric2			
+67	JoyHub	Euphoric 3	joyhub	named	JoyHub Euphoric3	vibrate	J-Euphoric3			
+68	JoyHub	Fable Dragon	joyhub	named	JoyHub Fable Dragon	oscillate,vibrate	J-Fabledragon			
+69	JoyHub	Faunus	joyhub	named	JoyHub Faunus	oscillate,vibrate	J-Faunus			
+70	JoyHub	Lips	joyhub	named	JoyHub Lips	constrict,rotate,vibrate	J-VortexTongue2			
+71	JoyHub	Norma	joyhub	named	JoyHub Norma	oscillate,temperature,vibrate	J-VBarbie2t			
+72	JoyHub	Palmyra	joyhub	named	JoyHub Palmyra	oscillate,vibrate	J-Palmyra			
+73	JoyHub	Panther	joyhub	named	JoyHub Panther	rotate,vibrate	J-Panther			
+74	JoyHub	Pathfinder	joyhub	named	JoyHub Pathfinder	oscillate,vibrate	J-Pathfinder			
+75	JoyHub	Pathfinder 2	joyhub	named	JoyHub Pathfinder 2	oscillate,vibrate	J-Pathfinder2			
+76	JoyHub	Pathfinder 3	joyhub	named	JoyHub Pathfinder 3	oscillate,vibrate	J-Pathfinder3			
+77	JoyHub	Pau	joyhub	named	JoyHub Pau	oscillate,vibrate	J-Pau			
+78	JoyHub	Peacock	joyhub	named	JoyHub Peacock	led,vibrate	J-Peacock			
+79	JoyHub	Pearlconch	joyhub	named	JoyHub Pearlconch	rotate,vibrate	J-Pearlconch			
+80	JoyHub	Pearlconch L	joyhub	named	JoyHub Pearlconch L	rotate,vibrate	J-PearlconchL			
+81	JoyHub	Petalwish 2	joyhub	named	JoyHub Petalwish 2	oscillate,vibrate	J-Petalwish2			
+82	JoyHub	Petalwish 3	joyhub	named	JoyHub Petalwish 3	oscillate,vibrate	J-Petalwish3			
+83	JoyHub	Petite Rose	joyhub	named	JoyHub Petite Rose	rotate,vibrate	J-PetiteRose			
+84	JoyHub	PhoenixGP	joyhub	named	JoyHub PhoenixGP	oscillate,vibrate	J-Flamewing			
+85	JoyHub	Piet 2	joyhub	named	JoyHub Piet 2	rotate,vibrate	J-Piet2			
+86	JoyHub	Pul	joyhub	named	JoyHub Pul	oscillate	J-Pul			
+87	JoyHub	Rainbow (Large)	joyhub	named	JoyHub Rainbow	led,vibrate	J-Rainbow			
+88	JoyHub	Rainbow (Medium)	joyhub	named	JoyHub Rainbow	led,vibrate	J-Rainbow			
+89	JoyHub	Resi Ring 2	joyhub	named	JoyHub Resi Ring 2	oscillate	J-RapidTwist2			
+90	JoyHub	Retro Guard	joyhub	named	JoyHub Retro Guard	vibrate	J-RetroGuard			
+91	JoyHub	Rhythmic 2	joyhub	named	JoyHub Rhythmic 2	vibrate	J-Rhythmic2			
+92	JoyHub	Rhythmic 3	joyhub	named	JoyHub Rhythmic 3	vibrate	J-Rhythmic3			
+93	JoyHub	Rhythmic 4	joyhub	named	JoyHub Rhythmic 4	oscillate,vibrate	J-Rhythmic4			
+94	JoyHub	Rose Love	joyhub	named	JoyHub Rose Love	vibrate	J-ROSELLA3			
+95	JoyHub	RoseBUD	joyhub	named	JoyHub RoseBUD	constrict,rotate,vibrate	J-ROSEBUD			
+96	JoyHub	RoseLin	joyhub	named	JoyHub RoseLin	constrict,rotate,vibrate	J-RoseLin			
+97	JoyHub	Rosella 2	joyhub	named	JoyHub Rosella 2	vibrate	J-ROSELLA2;JOYHUB-ROSELLA2			
+98	JoyHub	Rowdy 3	joyhub	named	JoyHub Rowdy 3	vibrate	J-Rowdy3			
+99	JoyHub	Royaleye	joyhub	named	JoyHub Royaleye	vibrate	J-Royaleye			
+100	JoyHub	UricaGuard2	joyhub	named	JoyHub Urica Guard 2	vibrate	J-UricaGuard2			
+101	JoyHub	Vase	joyhub	named	JoyHub Vase	oscillate,vibrate	J-Vase			
+102	JoyHub	Vase 2	joyhub	named	JoyHub Vase 2	vibrate	J-Vase2			
+103	JoyHub	VBarbie	joyhub	named	JoyHub VBarbie	temperature,vibrate	J-Vbarbie			
+104	JoyHub	VBarbie p	joyhub	named	JoyHub VBarbie p	temperature,vibrate	J-VBarbiep			
+105	JoyHub	Veemy	joyhub	named	JoyHub Veemy	vibrate	J-Veemy			
+106	JoyHub	Velocity	joyhub	named	JoyHub Velocity	vibrate	J-Velocity			
+107	JoyHub	Velvet Rabbit	joyhub	named	JoyHub Velvet Rabbit	vibrate	J-VelvetRabbit			
+108	JoyHub	Verax	joyhub	named	JoyHub Verax	vibrate	J-Verax			
+109	JoyHub	Verax 2	joyhub	named	JoyHub Verax 2	rotate,vibrate	J-Verax2			
+110	JoyHub	Verax 4	joyhub	named	JoyHub Verax 4	vibrate	J-Verax4			
+111	JoyHub	Viball	joyhub	named	JoyHub Viball	oscillate,temperature,vibrate	J-Viball			
+112	JoyHub	VibSiren	joyhub	named	JoyHub VibSiren	oscillate,temperature,vibrate	J-VibSiren			
+113	JoyHub	VibSiren 2	joyhub	named	JoyHub VibSiren 2	oscillate,vibrate	J-VibSiren2			
+114	JoyHub	VibTrefoil	joyhub	named	JoyHub VibTrefoil	vibrate	J-VibTrefoil			
+115	JoyHub	Viele	joyhub	named	JoyHub Viele	rotate,vibrate	J-Viele			
+116	JoyHub	Viele 3	joyhub	named	JoyHub Viele 3	rotate,vibrate	J-Viele3			
+117	JoyHub	Vince	joyhub	named	JoyHub Vince	vibrate	J-Vince			
+118	JoyHub	Violet Gale	joyhub	named	JoyHub Violet Gale	vibrate	J-VioletGale			
+119	JoyHub	Violet Vine	joyhub	named	JoyHub Violet Vine	vibrate	J-VioletVine			
+120	JoyHub	Virtuoso	joyhub	named	JoyHub Virtuoso	constrict,rotate	J-Virtuoso			
+121	JoyHub	Virtuoso 2	joyhub	named	JoyHub Virtuoso 2	constrict,rotate,vibrate	J-Virtuoso2			
+122	JoyHub	Vita	joyhub	named	JoyHub Vita	oscillate,rotate,vibrate	J-Vita			
+123	JoyHub	Viva	joyhub	named	JoyHub Viva	vibrate	J-Viva			
+124	JoyHub	Vivid Pulse	joyhub	named	JoyHub Vivid Pulse	oscillate,vibrate	J-VividPulse			
+125	JoyHub	Vivid Wings	joyhub	named	JoyHub Vivid Wings	oscillate,vibrate	J-VividWings			
+126	JoyHub	Vortex 2s	joyhub	named	JoyHub Vortex 2s	vibrate	J-Vortex2s			
+127	JoyHub	VortexTongue	joyhub	named	JoyHub Vortex Tongue	constrict,rotate,vibrate	J-VortexTongue			
+128	JoyHub	Xylia	joyhub	named	JoyHub Xylia	oscillate,temperature,vibrate	J-Xylia			
+129	Kiiroo	Pearl2	kiiroo-v2-vibrator	named	Kiiroo Pearl 2	vibrate	Pearl2			
+130	Kiiroo	Pearl2+	kiiroo-v21	named	Kiiroo Pearl 2+	vibrate	Pearl 2+;Pearl2+			
+131	Kiiroo	Pearl3	kiiroo-v21	named	Kiiroo Pearl 3	vibrate	Pearl 3;Pearl3			
+132	Kiiroo	ProWand	kiiroo-prowand	defaults	Kiiroo ProWand	vibrate				
+133	Kiiroo	Spot	kiiroo-spot	defaults	Kiiroo Spot	vibrate				
+134	Lelo	Enigma Double Sonic	lelo-harmony	named	Lelo Enigma Double Sonic	rotate,vibrate	DoubleSonic			
+135	Lelo	Gigi 3	lelo-harmony	named	Lelo Gigi 3	vibrate	GIGI3			
+136	Lelo	Hugo 2	lelo-harmony	named	Lelo Hugo 2	vibrate	Hugo2			
+137	Lelo	Ida Wave	lelo-harmony	named	Lelo Ida Wave	rotate,vibrate	Ida Wave;IdaWave			
+138	Lelo	Liv 3	lelo-harmony	named	Lelo Liv 3	vibrate	LIV3			
+139	Lelo	Sona 3 Cruise	lelo-harmony	named	Lelo Sona 3 Cruise	vibrate	SONA3 Cruise			
+140	Lelo	Surfer 2	lelo-harmony	named	Lelo Surfer 2	vibrate	SURFER Originals;SURFER2			
+141	Lelo	Switch	lelo-harmony	named	Lelo Switch	vibrate	Switch			
+142	Lelo	Tiani Harmony	lelo-harmony	defaults	Lelo Tiani Harmony	vibrate				
+143	Lelo	Tiani Twist	lelo-harmony	named	Lelo Tiani Twist	vibrate	Tiani Twist			
+144	Lelo	Tor 3	lelo-harmony	named	Lelo Tor 3	vibrate	TOR3			
+145	LiBo	Carlos	libo-vibes	named	Libo Carlos	vibrate	Gugudai			
+146	LiBo	ELLE (aka Whale)	libo-elle	named	LiBo Elle	vibrate	PiPiJing			
+147	LiBo	ELLE II	libo-elle	named	Libo Elle 2	vibrate	Shuidi			
+148	LiBo	Feather (Monster)	libo-vibes	named	Libo Feather	vibrate	Yuyi			
+149	LiBo	Lala	libo-vibes	named	Libo LaLa	vibrate	BaiHu			
+150	LiBo	Lara	libo-vibes	named	Libo Lara	vibrate	Huohu			
+151	LiBo	Lily	libo-vibes	named	Libo Lily	vibrate	LiBo			
+152	LiBo	Lina	libo-vibes	shadowed	Libo Lina	vibrate		Yuyi	Libo Feather	vibrate
+154	LiBo	Lottie	libo-vibes	named	Libo Lottie	vibrate	XiaoLu			
+155	LiBo	Lucy	libo-vibes	named	Libo Lucy	vibrate	QingTing			
+156	LiBo	Lulu	libo-vibes	named	Libo LuLu	vibrate	LuXiaoHan			
+157	LiBo	Selina	libo-vibes	named	Libo Selina	vibrate	Haima			
+159	Love Distance	Grasp	lovedistance	named	Love Distance Grasp	vibrate	GRASP			
+160	Love Distance	Join G	lovedistance	named	Love Distance Join G	vibrate	JOIN G			
+161	Love Distance	Mag	lovedistance	named	Love Distance Mag	vibrate	MAG			
+163	Love Distance	Range	lovedistance	named	Love Distance Range	vibrate	ORBIT;RANGE			
+164	Love Distance	Reach	lovedistance	named	Love Distance Reach	vibrate	REACH			
+165	Love Distance	Reach G	lovedistance	named	Love Distance Reach G	vibrate	REACH G			
+166	Love Distance	Receive	lovedistance	named	Love Distance Receive	vibrate	RECEIVE			
+167	Love Distance	Span	lovedistance	named	Love Distance Span	vibrate	SPAN			
+168	Lovehoney	Desire Love Egg Vibrator	lovehoney-desire	named	Lovehoney Desire Love Egg	vibrate	LOVE EGG			
+169	Lovehoney	Desire Prostate Vibrator	lovehoney-desire	named	Lovehoney Desire Prostate Vibrator	vibrate	PROSTATE VIBE			
+170	Lovelife	Krush	magic-motion-3	defaults	LoveLife Krush	vibrate				
+199	Magic Motion	Awaken	magic-motion-2	named	MagicMotion Awaken	vibrate	Lipstick			
+200	Magic Motion	Candy	magic-motion-1	named	MagicMotion Dante/Candy/Rise	vibrate	Magic Cell			
+201	Magic Motion	Crystal	magic-motion-4	named	MagicMotion Crystal	vibrate	funkegel			
+204	Magic Motion	Eidolon	magic-motion-2	named	MagicMotion Eidolon	vibrate	Eidolon			
+205	Magic Motion	Equinox	magic-motion-2	named	MagicMotion Equinox	vibrate	Sword			
+206	Magic Motion	Flamingo	magic-motion-1	named	MagicMotion Flamingo	vibrate	Flamingo;Flamingo T			
+207	Magic Motion	Kegel Coach	magic-motion-4	named	MagicMotion Kegel Coach	vibrate	Kegel Coach			
+208	Magic Motion	Magic Bunny	magic-motion-4	named	MagicMotion Bunny	vibrate	funone			
+209	Magic Motion	Magic Fugu	magic-motion-1	named	MagicMotion Fugu	vibrate	Fugu;Fugu2;Magic Fugu			
+211	Magic Motion	Magic Lotos	magic-motion-4	named	MagicMotion Lotos	vibrate	Magic Lotos			
+212	Magic Motion	Magic Nyx	magic-motion-4	named	MagicMotion Nyx	vibrate	nyx			
+213	Magic Motion	Magic Sundae	magic-motion-4	named	MagicMotion Sundae	vibrate	Magic Sundi			
+214	Magic Motion	Magic Umi	magic-motion-4	named	MagicMotion Umi	vibrate	umi			
+215	Magic Motion	Magic Vini	magic-motion-1	named	MagicMotion Vini	vibrate	Smart Mini Vibe3			
+216	Magic Motion	Rise	magic-motion-1	named	MagicMotion Dante/Candy/Rise	vibrate	Magic Cell			
+217	Magic Motion	Solstice	magic-motion-2	named	MagicMotion Solstice	vibrate	Curve			
+218	Magic Motion	Solstice X	magic-motion-2	named	MagicMotion Solstice X	vibrate	Solstice X			
+219	Magic Motion	Zenith	magic-motion-2	named	MagicMotion Zenith	vibrate	funwand			
+233	MotorBunny	Buck	motorbunny	named	Motorbunny Buck	rotate,vibrate	MB LINK 201			
+235	Mystery Vibe	Crescendo 2	mysteryvibe-v2	named	MysteryVibe Crescendo 2	vibrate	6908 MV1			
+236	Mystery Vibe	Legato	mysteryvibe-v2	named	MysteryVibe Legato	vibrate	6914 MV1			
+237	Mystery Vibe	Molto	mysteryvibe-v2	named	MysteryVibe Molto	vibrate	6915 MV1			
+238	Mystery Vibe	Poco	mysteryvibe	named	MysteryVibe Poco	vibrate	MV Poco     			
+239	Mystery Vibe	Tenuto 2	mysteryvibe-v2	named	MysteryVibe Tenuto 2	vibrate	6909 MV1;6909 MV2			
+240	Mystery Vibe	Tenuto Mini	mysteryvibe-v2	named	MysteryVibe Tenuto Mini	vibrate	6907 MV1			
+241	Nexus	Revo Stealth with App	nexus-revo	defaults	Nexus Revo Stealth	rotate,vibrate				
+243	OhMiBod	blueMotion NEX|2 Gen2	kiiroo-v21	named	OhMiBod NEX|2	vibrate	OhMiBod NEX2			
+244	OhMiBod	blueMotion NEX|3	kiiroo-v21	named	OhMiBod NEX|3	vibrate	OhMiBod NEX3			
+245	OhMiBod	Foxy	kiiroo-v21	named	OhMiBod Foxy	vibrate	OhMiBod Foxy			
+246	OhMiBod	Fuse	kiiroo-v21	named	OhMiBod Fuse 1.1	vibrate	Fuse1.1			
+247	OhMiBod	Lumen	kiiroo-v21	named	OhMiBod Lumen	vibrate	OhMiBod LUMEN			
+248	Pink Punch	Dream Bunny	pink_punch	named	Pink Punch Dream Bunny	vibrate	PinkPunch_DreamBunny			
+249	Pink Punch	Sunset Mushroom	pink_punch	named	Pink Punch Sunset Mushroom	vibrate	Pink_Punch			
+267	Sakura no Koineko	DOKIDOKI	sakuraneko	named	Sakuraneko Dokidoki	vibrate	sakuraneko-03			
+268	Sakura no Koineko	KOIKOI	sakuraneko	named	Sakuraneko Koikoi	rotate,vibrate	sakuraneko-04			
+269	Sakura no Koineko	KOROKORO	sakuraneko	named	Sakuraneko Korokoro	vibrate	sakuraneko-01			
+270	Sakura no Koineko	NUKUNUKU	sakuraneko	named	Sakuraneko Nukunuku	vibrate	sakuraneko-02			
+271	Satisfyer	Air Pump Booty 5+	satisfyer	named	Satisfyer Air Pump Booty 5+	vibrate	10195			
+272	Satisfyer	Air Pump Bunny 5	satisfyer	named	Satisfyer Air Pump Bunny 5+	vibrate	10188			
+273	Satisfyer	Air Pump Vibrator 5	satisfyer	named	Satisfyer Air Pump Vibrator 5+	vibrate	10189			
+274	Satisfyer	Big Heat	satisfyer	named	Satisfyer Big Heat	vibrate	10007			
+275	Satisfyer	Big Heat	satisfyer	named	Satisfyer Big Heat	vibrate	10007			
+276	Satisfyer	Bullseye	satisfyer	named	Satisfyer Bullseye	vibrate	10175;10176			
+277	Satisfyer	Curvy 1+	satisfyer	named	Satisfyer Curvy 1+	vibrate	10027;10028			
+278	Satisfyer	Curvy 2+	satisfyer	named	Satisfyer Curvy 2+	vibrate	10030;10031			
+279	Satisfyer	Curvy 3+	satisfyer	named	Satisfyer Curvy 3+	vibrate	10055			
+280	Satisfyer	Deep Diver	satisfyer	named	Satisfyer Deep Diver	vibrate	10146;10147			
+281	Satisfyer	Double Flex	satisfyer	named	Satisfyer Double Flex	vibrate	10065;10066;10067;10068			
+282	Satisfyer	Double Fun	satisfyer	named	Satisfyer Double Fun	vibrate	10049;10050;10051			
+283	Satisfyer	Double Joy	satisfyer	named	Satisfyer Double Joy	vibrate	10046;10047;10048			
+284	Satisfyer	Double Love	satisfyer	named	Satisfyer Double Love	vibrate	10052;10053;10054			
+285	Satisfyer	Double Wand-er	satisfyer	named	Satisfyer Double Wand-er	vibrate	10032			
+286	Satisfyer	Dual Love	satisfyer	named	Satisfyer Dual Love	vibrate	10079;10080			
+287	Satisfyer	Dual Pleasure	satisfyer	named	Satisfyer Dual Pleasure	vibrate	10081;10082			
+288	Satisfyer	Epic Duo	satisfyer	named	Satisfyer Epic Duo	vibrate	10167			
+289	Satisfyer	G-Spot Flex 4	satisfyer	named	Satisfyer G-Spot Flex 4+	vibrate	10192			
+290	Satisfyer	G-Spot Flex 5+	satisfyer	named	Satisfyer G-Spot Flex 5+	vibrate	10193;10194			
+291	Satisfyer	Heat Climax	satisfyer	named	Satisfyer Heat Climax	vibrate	10010			
+292	Satisfyer	Heat Climax+	satisfyer	named	Satisfyer Heat Climax+	vibrate	10011			
+293	Satisfyer	Heat Wave	satisfyer	named	Satisfyer Heat Wave	vibrate	10069;10070;10071			
+294	Satisfyer	Heated Affair	satisfyer	named	Satisfyer Heated Affair	vibrate	10006			
+295	Satisfyer	Heated Thrill	satisfyer	named	Satisfyer Heated Thrill	vibrate	10008			
+296	Satisfyer	Hot Bunny	satisfyer	named	Satisfyer Hot Bunny	vibrate	10009			
+297	Satisfyer	Hot Lover	satisfyer	named	Satisfyer Hot Lover	vibrate	10059;10060;10061			
+298	Satisfyer	Hot Passion	satisfyer	named	Satisfyer Hot Passion	vibrate	10012			
+299	Satisfyer	Hot Spot	satisfyer	named	Satisfyer Hot Spot	vibrate	10005			
+300	Satisfyer	Hug Me	satisfyer	named	Satisfyer Hug me	vibrate	10186;10187			
+301	Satisfyer	Intensity Plug	satisfyer	named	Satisfyer Intensity Plug	vibrate	10183;10184			
+302	Satisfyer	Little Secret	satisfyer	named	Satisfyer Little Secret	vibrate	10072			
+303	Satisfyer	Love Birds 1	satisfyer	named	Satisfyer Love Birds 1	vibrate	10119;10120;10182			
+304	Satisfyer	Love Birds 2	satisfyer	named	Satisfyer Love Birds 2	vibrate	10121;10122;10123			
+305	Satisfyer	Love Triangle	satisfyer	named	Satisfyer Love Triangle	vibrate	10024;10025			
+306	Satisfyer	Mighty One	satisfyer	named	Satisfyer Mighty One	vibrate	10075			
+307	Satisfyer	Mini Wand-er	satisfyer	named	Satisfyer Mini Wand-er+	vibrate	10197;10198			
+308	Satisfyer	Mono Flex	satisfyer	named	Satisfyer Mono Flex	vibrate	10062;10063;10064			
+309	Satisfyer	Plug-ilicious 1	satisfyer	named	Satisfyer Plug-ilicious 1	vibrate	10100;10101			
+310	Satisfyer	Plug-ilicious 2	satisfyer	named	Satisfyer Plug-ilicious 2	vibrate	10102;10103;10104			
+311	Satisfyer	Power Plug	satisfyer	named	Satisfyer Power Plug	vibrate	10141			
+312	Satisfyer	Powerful One	satisfyer	named	Satisfyer Powerful One	vibrate	10076			
+313	Satisfyer	Ribbed Petal	satisfyer	named	Satisfyer Ribbed Petal	vibrate	10127;10128;10129;10201			
+314	Satisfyer	Rotator Plug 1+	satisfyer	named	Satisfyer Rotator Plug 1+	vibrate	10142;10143			
+315	Satisfyer	Rotator Plug 2+	satisfyer	named	Satisfyer Rotator Plug 2+	vibrate	10144;10145			
+316	Satisfyer	Royal One	satisfyer	named	Satisfyer Royal One	vibrate	10077			
+317	Satisfyer	Satisfyer Pro 2 Generation 3 Connect	satisfyer	named	Satisfyer Pro 2 Gen 3	vibrate	10307;10308;10309			
+318	Satisfyer	Sexy Secret	satisfyer	named	Satisfyer Sexy Secret	vibrate	10073			
+319	Satisfyer	Shiny Petal	satisfyer	named	Satisfyer Shiny Petal	vibrate	10130;10131;10132;10133			
+320	Satisfyer	Signet Ring	satisfyer	named	Satisfyer Signet Ring	vibrate	10078			
+321	Satisfyer	Smooth Petal	satisfyer	named	Satisfyer Smooth Petal	vibrate	10134;10135;10136;10202			
+322	Satisfyer	Strong One	satisfyer	named	Satisfyer Strong One	vibrate	10074			
+323	Satisfyer	Sunray	satisfyer	named	Satisfyer Sunray	vibrate	10177;10178;10179			
+324	Satisfyer	Sweet Seal	satisfyer	named	Satisfyer Sweet Seal	vibrate	10148;10149			
+325	Satisfyer	Threesome 4	satisfyer	named	Satisfyer Threesome 4	vibrate	10190;10191			
+326	Satisfyer	Top Secret	satisfyer	named	Satisfyer Top Secret	vibrate	10169;10170;10171			
+327	Satisfyer	Top Secret+	satisfyer	named	Satisfyer Top Secret+	vibrate	10172;10173;10174			
+328	Satisfyer	Trendsetter	satisfyer	named	Satisfyer Trendsetter	vibrate	10150;10151			
+329	Satisfyer	Tropical Tip	satisfyer	named	Satisfyer Tropical Tip	vibrate	10199;10200			
+331	Satisfyer	Twirling Joy	satisfyer	named	Satisfyer Twirling Joy	vibrate	10154;10155;10156			
+332	Satisfyer	Twirling Pro Connect	satisfyer	named	Satisfyer Twirling Pro+	vibrate	10203;10204			
+333	Satisfyer	Ultra Power Bullet 8	satisfyer	named	Satisfyer Ultra Power Bullet 8	vibrate	10157;10158			
+334	Secret Lover	Simon	galaku	named	Secret Lover Simon	vibrate	CYX2			
+335	Sexverse	BuCUE	sexverse-v1	named	Sexverse BuCUE	oscillate,vibrate	LY213A01			
+336	Sexverse	Nolan	sexverse-v2	defaults	Sexverse Nolan	oscillate,vibrate				
+337	Sexverse	Olis	sexverse-v1	named	Sexverse Olis	rotate,vibrate	Olis			
+338	Sexverse	Rex	sexverse-v1	named	Sexverse Rex	vibrate	Rex			
+339	Sexverse	Tadpole	sexverse-v1	named	Sexverse Tadpole	vibrate	LY234A01			
+340	Sexverse	Upton	sexverse-v1	named	Sexverse Upton	vibrate	LY271A01			
+341	Sistalk	KiniCat	monsterpub	named	Sistalk MonsterPub KiniCat	vibrate	MP_MXY_N_P1			
+344	Sistalk	MonsterPub 1P Mister Devil	monsterpub	named	Sistalk MonsterPub 1P Mister Devil	vibrate	MP1P_QC_TL_P6			
+354	Sistalk	MonsterPub 2 Doctor Whale	monsterpub	named	Sistalk MonsterPub 2 Doctor Whale	vibrate	MP2_JK_N_P1			
+356	Sistalk	MonsterPub 2 Mister Devil	monsterpub	named	Sistalk MonsterPub 2 Mister Devil	vibrate	MP2_QC_TL_P1			
+357	Sistalk	MonsterPub BeatHeart	monsterpub	named	Sistalk MonsterPub BeatHeart	vibrate	MP1N_QC_TL_P2			
+358	Sistalk	MonsterPub Magic Kiss	monsterpub	named	Sistalk MonsterPub Magic Kiss	vibrate	MP_MW_TL_P2			
+359	Svakom	Alberta	svakom-v3	named	Svakom Alberta	vibrate	QH-SX007E			
+360	Svakom	Aravinda	svakom-v2	named	Svakom Aravinda	vibrate	STG05A			
+361	Svakom	Ava Neo	svakom-avaneo	defaults	Svakom Ava Neo	oscillate,vibrate				
+362	Svakom	Chika	svakom-v5	named	Svakom Chika	vibrate	Chika			
+363	Svakom	Cici 2	svakom-v2	named	Svakom Cici 2	vibrate	Cici 2			
+364	Svakom	Cici+ 2	svakom-v4	named	Svakom Cici+ 2	vibrate	Cici+ 2			
+365	Svakom	Coco Pro	svakom-v6	named	Svakom Coco Pro	vibrate	CocoPro			
+366	Svakom	Echo 2	svakom-v6	named	Svakom Echo 2	vibrate	Echo 2			
+367	Svakom	Edeny	svakom-v2	named	Svakom Edeny	vibrate	117;Edeny			
+368	Svakom	Ella	svakom-v1	named	Svakom Ella	vibrate	Aogu SCB			
+369	Svakom	Ella Neo	svakom-v2	named	Svakom Ella Neo	vibrate	Ella NEO			
+370	Svakom	Emma Neo	svakom-v1	named	Svakom Emma Neo	vibrate	Emma NEO;Emma Neo			
+371	Svakom	Emma Neo 2	svakom-v2	named	Svakom Emma Neo 2	vibrate	Emma Neo 2			
+372	Svakom	Erica	svakom-v4	named	Svakom Erica	vibrate	ERICA			
+373	Svakom	Iker	svakom-iker	defaults	Svakom Iker	vibrate				
+374	Svakom	Iker Neo	svakom-v6	named	Svakom Iker Neo	vibrate	Iker Neo			
+375	Svakom	Jordan	svakom-jordan	defaults	Svakom Jordan	oscillate,vibrate				
+376	Svakom	Mimiki	svakom-pulse	named	Svakom Mimiki	vibrate	SX033A;SX033APP			
+377	Svakom	Mini Emma Neo	svakom-v5	named	Svakom Mini Emma Neo	vibrate	Mini Emma Neo			
+378	Svakom	Mora Neo	svakom-v5	named	Svakom Mora Neo	oscillate,vibrate	Mora Neo			
+379	Svakom	Phoenix Neo	svakom-v1	named	Svakom Phoenix Neo	vibrate	Phoenix NEO			
+380	Svakom	Phoenix Neo 2	svakom-v3	named	Svakom Phoenix Neo 2	vibrate	Phoenix Neo 2			
+381	Svakom	Pulse Galaxie	svakom-pulse	named	Svakom Pulse Galaxie	vibrate	Pulse Galaxie			
+382	Svakom	Pulse Lite Neo	svakom-pulse	named	Svakom Pulse Lite Neo	vibrate	HX013H;SWK-SX013A			
+383	Svakom	Pulse Union	svakom-pulse	named	Svakom Pulse Union	vibrate	Pulse Union			
+384	Svakom	Trysta Neo	svakom-v5	named	Svakom Trysta Neo	oscillate,vibrate	Trysta Neo			
+385	Svakom	Vick Neo	svakom-v2	named	Svakom Vick Neo	vibrate	Vick NEO;Vick Neo			
+386	Svakom	Vick Neo 2	svakom-v6	named	Svakom Vick Neo 2	vibrate	Vick Neo 2			
+387	Svakom	Winni 2	svakom-v2	named	Svakom Winni 2	vibrate	QH-SJ007A			
+388	VibCrafter	Harlow	vibcrafter	named	VibCrafter Harlow	vibrate	be gentle			
+389	VibCrafter	Janna	vibcrafter	named	VibCrafter Janna	vibrate	Janna			
+390	VibCrafter	Nidalee	vibcrafter	named	VibCrafter Nidalee	vibrate	Nidalee			
+391	Vorze	Bach Smart	vorze-sa	named	Vorze Bach	vibrate	Bach smart			
+392	Vorze	U.F.O. SA	vorze-sa	named	Vorze UFO SA	rotate	UFOSA			
+393	Vorze	U.F.O. TW	vorze-sa	named	Vorze UFO TW	rotate	UFO ;UFO-;UFO-TW			
+394	VVD	Vkini	sexverse-v4	named	VVD Vkini	vibrate	HJ2024N01			
+395	WeVibe	Bloom	wevibe	named	WeVibe Bloom	vibrate	Bloom			
+396	WeVibe	Chorus	wevibe-chorus	defaults	WeVibe Chorus	vibrate				
+397	WeVibe	Ditto	wevibe	named	WeVibe Ditto	vibrate	Ditto			
+398	WeVibe	Gala	wevibe	named	WeVibe Gala	vibrate	Gala			
+399	WeVibe	Jive	wevibe	named	WeVibe Jive	vibrate	Jive			
+400	WeVibe	Jive 2	wevibe-8bit	named	WeVibe Jive 2	vibrate	Jive 2			
+401	WeVibe	Melt	wevibe-8bit	named	WeVibe Melt	vibrate	Melt;Melt 2			
+403	WeVibe	Nova 2	wevibe-8bit	named	WeVibe Nova 2	vibrate	Nova 2;Nova2;Nova_2			
+404	WeVibe	Pivot	wevibe	named	WeVibe Pivot	vibrate	Pivot			
+405	WeVibe	Rave	wevibe	named	WeVibe Rave	vibrate	Rave			
+406	WeVibe	Sync	wevibe	named	WeVibe Sync	vibrate	Sync			
+407	WeVibe	Sync 2	wevibe-chorus	named	WeVibe Sync 2	vibrate	Sync 2			
+408	WeVibe	Sync Lite	wevibe-chorus	named	WeVibe Sync Lite	vibrate	Sync Lite			
+410	WeVibe	Wand	wevibe-8bit	named	WeVibe Wand	vibrate	Wand			
+411	WeVibe	Wand 2	wevibe-8bit	named	WeVibe Wand 2	vibrate	Wand 2			
+412	Wildolo	Big Lifelike Vibrating Dildo	hismith	named	Wildolo Device	vibrate	3001			
+413	Wildolo	Big Silicone Dildo	hismith	named	Wildolo Device	vibrate	3001			
+414	Wildolo	Big Vibrating Soft Double Dildo	hismith	named	Wildolo Device	vibrate	3001			
+415	Wildolo	Dragon Wolf Dildo	hismith	named	Wildolo Device	vibrate	3001			
+416	Wildolo	Flexible Anal Dildo	hismith	named	Wildolo Device	vibrate	3001			
+417	Wildolo	Huge Soft Vibrating Dildo	hismith	named	Wildolo Device	vibrate	3001			
+418	Wildolo	Large Realistic Vibrating Dildo	hismith	named	Wildolo Device	vibrate	3001			
+419	Wildolo	Monster Anal Dildo	hismith	named	Wildolo Device	vibrate	3001			
+420	Wildolo	Powerful Vibrating Dildo	hismith	named	Wildolo Device	vibrate	3001			
+421	Wildolo	Sex Machine	hismith	named	Wildolo Device	vibrate	3001			
+422	Wildolo	Vibrating Anal Dildo	hismith	named	Wildolo Device	vibrate	3001			
+423	Wildolo	Vibrating Huge Realistic Monster Dildo	hismith	named	Wildolo Device	vibrate	3001			
+424	Wildolo	Wax Candle Dildo	hismith	named	Wildolo Device	vibrate	3001			
+428	Zalo	Legend King	zalo	named	Zalo King	vibrate	ZALO-King			
+429	Zalo	Legend Queen	zalo	named	Zalo Queen	vibrate	ZALO-Queen			
+430	Zalo	Versailles Jeanne	zalo	named	Zalo Jeanne	vibrate	ZALO-Jeanne			
