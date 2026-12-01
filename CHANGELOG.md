@@ -3,6 +3,36 @@
 All notable changes to this repository's MCP server. Versions are the
 crate version in `mcp/Cargo.toml`.
 
+## 1.6.0 — 2026-11-30 — over-ceiling refusal, Android landing, IoST/BLE census
+
+A minor release: new capability and an Owner-ruled safety amendment,
+no breaking change to the MCP tool surface (still 16 tools, same
+schemas). It stacks the post-1.5.0 main lineages:
+
+- Safety amendment (Owner rulings 2026-11-29, landed 6546a5f):
+  over-ceiling output requests are now REFUSED outright by the pure
+  decide() gate — fail-closed, zero actuation — superseding the
+  previous clamp behaviour. Master off by default, synchronous stop,
+  no resume on reconnect, and the 5 s heartbeat watchdog are
+  unchanged.
+- Android landing: the ache binary was refactored into a library
+  plus a thin bin wrapper (Android T0), and the companion-android
+  shell now carries ache in-process with an in-app Arm/Disarm on
+  Device status matching desktop.
+- IoST device-config loader cure pinned by regression test: the
+  Buttplug provider's device configuration manager must carry the
+  embedded catalogue (the 1.5.0 supplemental-config fix, now gated).
+- BLE/Lovense delta: the original Tenera BLE suction reduction is
+  reported, with Lovense delta fixtures; a B0 census sweep test now
+  covers the embedded device configuration, and the README coverage
+  rows cover Hush and Tenera.
+- Companion clip census repair: the three t1 clips were re-frozen so
+  their hashes verify, with the manifest and ruling pointer updated.
+
+Safety invariants unchanged except the ruled over-ceiling amendment
+above: pure decide() gate, master off by default, synchronous stop,
+no resume on reconnect, 5 s heartbeat watchdog.
+
 ## 1.5.0 — 2026-11-27 — GUI catalogue browser + IoST supplemental device config
 
 A minor release: substantial new capability with no breaking change
