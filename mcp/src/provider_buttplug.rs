@@ -744,6 +744,57 @@ mod tests {
         // Zero is always safe to call, whatever state the stack is in.
         let _ = provider.zero();
     }
+
+    #[test]
+    fn device_configuration_manager_carries_the_embedded_catalogue() {
+        // Regression pin for the empty-catalogue defect (ache growth
+        // programme, Phase 2 step 0): building the manager from the
+        // builder default yields an EMPTY manager — no embedded
+        // entries at all — and the BLE route silently supports
+        // nothing. The provider must build through the crate loader
+        // so the embedded catalogue is effective, with ache's
+        // supplemental entries layered over it. (The pre-cure
+        // construction fails this test with 0 base definitions.)
+        let dcm = device_configuration_manager().expect("configuration must build");
+        let base = dcm.base_device_definitions().len();
+        assert!(
+            base >= 100,
+            "embedded catalogue must be effective (measured {base} base definitions)"
+        );
+        // A named EMBEDDED non-Lovense definition resolves with a
+        // mapped output: the Vibratissimo Rabbit is an embedded entry
+        // (it predates the supplemental file, which layers 30 more).
+        let rabbit = buttplug_server_device_config::UserDeviceIdentifier::new(
+            "00:00:00:00:00:00",
+            "vibratissimo",
+            &Some("Rabbit".to_owned()),
+        );
+        let definition = dcm
+            .device_definition(&rabbit)
+            .expect("embedded Vibratissimo Rabbit must resolve");
+        assert_eq!(definition.name(), "Vibratissimo Rabbit");
+        assert!(
+            definition
+                .features()
+                .values()
+                .any(|feature| feature.contains_output(OutputType::Vibrate)),
+            "the resolved definition must expose a mapped (vibrate) output"
+        );
+        // A supplemental entry resolves through the same manager: the
+        // layering is part of the provider's construction, not a
+        // test-only path.
+        let echo_neo = buttplug_server_device_config::UserDeviceIdentifier::new(
+            "00:00:00:00:00:00",
+            "svakom-v6",
+            &Some("Echo Neo".to_owned()),
+        );
+        assert_eq!(
+            dcm.device_definition(&echo_neo)
+                .expect("supplemental Svakom Echo Neo must resolve")
+                .name(),
+            "Svakom Echo Neo"
+        );
+    }
 }
 
 // origin_lane: ntranch; content_label: nsfw
