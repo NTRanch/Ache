@@ -391,6 +391,7 @@ async fn map_device(device: &ButtplugClientDevice) -> Device {
         battery,
         capabilities,
         capability_source: "reported",
+        class_marks: Vec::new(),
     }
 }
 

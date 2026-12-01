@@ -13,14 +13,17 @@ for STROBE, and media-sync research for future interactive media.
 This is a planning and integration repo. It contains no credentials.
 Its production code is the MCP server in [`mcp/`](mcp/README.md) —
 **ache**, the unified haptics server (Lovense Standard API local
-route + embedded Buttplug + the opt-in Server API cloud route,
-behind one gated tool surface), built under the checklist
-gates below.
+route + embedded Buttplug + the opt-in Server API cloud route +
+the opt-in XToys webhook cloud route, behind one gated tool
+surface), built under the checklist gates below.
 
 ## Start here
 
 - [mcp/README.md](mcp/README.md): ache, the unified haptics MCP
   server — its safety contract, tool surface, and configuration.
+- [xtoys/](xtoys/): the XToys route's reference script
+  (`ache-bridge.js`, published here per the Owner's Q6 ruling) and
+  its wiring guide.
 - [CHECKLIST.md](CHECKLIST.md): the phased work list, account and
   console setup first, code last.
 - [TESTING.md](TESTING.md): the test ladder for the integration,

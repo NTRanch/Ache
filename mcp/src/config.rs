@@ -9,6 +9,7 @@ use std::path::Path;
 
 use serde::Deserialize;
 
+use crate::decide::Feature;
 use crate::error::{ErrorCode, Result, err};
 use crate::rumble::{self, Mapping, Motor, RumbleConfig, SourceRegistration};
 
@@ -35,6 +36,18 @@ pub const PASS_ENTRY_BYTES_MAX: usize = 128;
 pub const INTENSITY_CEILING_MAX: u8 = 20;
 pub const WATCHDOG_SECS_MIN: u8 = 1;
 pub const WATCHDOG_SECS_MAX: u8 = 60;
+/// Default password-store path of the XToys webhook id (DESIGN
+/// §5.2; custody ruled by the Owner 2026-11-30, Q2). The config
+/// names a path, never a value — the id is a bearer capability and
+/// is loaded at runtime like every other credential in this file.
+pub const XTOYS_WEBHOOK_ID_PASS_ENTRY_DEFAULT: &str = "xtoys/webhook-id";
+/// Most XToys devices one config may declare.
+pub const XTOYS_DEVICES_MAX: usize = 32;
+/// Most capabilities one declared XToys device may carry.
+pub const XTOYS_CAPABILITIES_MAX: usize = 16;
+/// Longest XToys device slug, in bytes. A slug is the id ache and
+/// the reference script agree on: `xtoys:<slug>`.
+pub const XTOYS_SLUG_BYTES_MAX: usize = 64;
 /// Longest DNS name, in bytes.
 pub const HOST_BYTES_MAX: usize = 253;
 pub const PORT_DEFAULT: u16 = 20010;
@@ -84,6 +97,75 @@ pub struct Config {
     pub rumble: RumbleConfig,
     /// The TCode multi-axis provider (KoiSync landing). Off by default.
     pub tcode: TcodeConfig,
+    /// The XToys webhook provider (DESIGN §5.2). Off by default.
+    pub xtoys: XtoysConfig,
+}
+
+/// The `[xtoys]` section, validated: the XToys webhook provider's
+/// posture and its declared devices. The webhook cannot enumerate
+/// XToys, so devices exist on this route only as declarations here,
+/// confirmed live by the reference script's probe (provider_xtoys).
+/// Capabilities are declared from the device's Buttplug protocol
+/// definition / IoST record / manufacturer specification — the same
+/// evidence classes the census used.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct XtoysConfig {
+    /// Whether the provider runs at all. Default OFF: cloud routes
+    /// are an explicit operator opt-in, never a default.
+    pub enabled: bool,
+    /// Password-store path of the webhook id. A path, never a value.
+    pub webhook_id_pass_entry: String,
+    /// Password-store path of the shared-webhook auth token, when
+    /// the webhook is a shared one. Private webhooks need none.
+    pub auth_token_pass_entry: Option<String>,
+    /// The declared devices, in declaration order.
+    pub devices: Vec<XtoysDeviceDecl>,
+}
+
+/// One `[[xtoys.device]]` declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct XtoysDeviceDecl {
+    /// The slug ache and the reference script agree on; the unified
+    /// id is `xtoys:<slug>`. Lowercase ASCII, digits, and `-`.
+    pub slug: String,
+    /// The display name the surface shows.
+    pub name: String,
+    /// XToys block type (e.g. `Vibrator`), when known; the script's
+    /// probe answer overrides it at discovery.
+    pub kind: Option<String>,
+    /// Whether this device is Class E (electrical) under the
+    /// taxonomy of SAFETY-ADVISORY-CLASS-E.md. A Class E device is
+    /// presented with its class mark on every surface, always.
+    pub class_e: bool,
+    /// Whether the device's waveform is documented (the advisory's
+    /// data flag). Meaningful only for Class E declarations.
+    pub waveform_documented: bool,
+    /// The declared capabilities, in declaration order.
+    pub capabilities: Vec<XtoysCapabilityDecl>,
+}
+
+/// One `[[xtoys.device.capability]]` declaration. `feature` is a
+/// unified gate feature name (mapped; `max` required, on the
+/// unified scale, never above the feature's own API maximum) or a
+/// provider-native name carried unmapped (`max` absent — the gate
+/// refuses it by name). A capability outside the gate vocabulary —
+/// an electrical modality, above all — is carried unmapped, never
+/// folded into a motor modality (SAFETY-ADVISORY-CLASS-E.md).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct XtoysCapabilityDecl {
+    pub feature: String,
+    pub max: Option<u8>,
+}
+
+impl Default for XtoysConfig {
+    fn default() -> XtoysConfig {
+        XtoysConfig {
+            enabled: false,
+            webhook_id_pass_entry: XTOYS_WEBHOOK_ID_PASS_ENTRY_DEFAULT.to_string(),
+            auth_token_pass_entry: None,
+            devices: Vec::new(),
+        }
+    }
 }
 
 /// Which byte link the TCode provider opens in real mode.
@@ -143,6 +225,7 @@ impl Default for Config {
             server_api_uid_pass_entry: SERVER_API_UID_PASS_ENTRY_DEFAULT.to_string(),
             rumble: RumbleConfig::default(),
             tcode: TcodeConfig::default(),
+            xtoys: XtoysConfig::default(),
         }
     }
 }
@@ -162,6 +245,7 @@ struct RawConfig {
     server_api: Option<RawServerApi>,
     rumble: Option<RawRumble>,
     tcode: Option<RawTcode>,
+    xtoys: Option<RawXtoys>,
 }
 
 /// The `[rumble]` section: the `ache.rumble/v1` input. Sources and
@@ -306,6 +390,130 @@ fn validate_tcode(raw: RawTcode) -> Result<TcodeConfig> {
     })
 }
 
+/// Validate the `[xtoys]` section. A declaration is data the gate
+/// will trust, so it is held to the gate's own standards: a mapped
+/// capability's max must sit on the unified scale under the
+/// feature's API maximum (a declaration may narrow a device, never
+/// widen it past the API), and an unmapped capability may not claim
+/// a max at all.
+fn validate_xtoys(raw: RawXtoys) -> Result<XtoysConfig> {
+    let defaults = XtoysConfig::default();
+    let webhook_id_pass_entry = match raw.webhook_id_pass_entry {
+        None => defaults.webhook_id_pass_entry,
+        Some(entry) => validate_pass_entry("xtoys.webhook_id_pass_entry", entry)?,
+    };
+    let auth_token_pass_entry = match raw.auth_token_pass_entry {
+        None => None,
+        Some(entry) => Some(validate_pass_entry("xtoys.auth_token_pass_entry", entry)?),
+    };
+    if raw.device.len() > XTOYS_DEVICES_MAX {
+        return invalid(
+            "xtoys.device",
+            format!("at most {XTOYS_DEVICES_MAX} devices may be declared"),
+        );
+    }
+    let mut slugs: Vec<String> = Vec::new();
+    let mut devices = Vec::new();
+    for raw_device in raw.device {
+        let slug = raw_device.slug;
+        let slug_ok = !slug.is_empty()
+            && slug.len() <= XTOYS_SLUG_BYTES_MAX
+            && slug
+                .bytes()
+                .all(|b| b.is_ascii_lowercase() || b.is_ascii_digit() || b == b'-')
+            && !slug.starts_with('-')
+            && !slug.ends_with('-');
+        if !slug_ok {
+            return invalid(
+                "xtoys.device.slug",
+                format!(
+                    "`{slug}` must be 1..={XTOYS_SLUG_BYTES_MAX} bytes of lowercase \
+                     ASCII, digits, and `-`, not starting or ending with `-`"
+                ),
+            );
+        }
+        if slugs.contains(&slug) {
+            return invalid(
+                "xtoys.device.slug",
+                format!("`{slug}` is declared twice; slugs are device identities"),
+            );
+        }
+        slugs.push(slug.clone());
+        validate_ident("xtoys.device.name", &raw_device.name, HOST_BYTES_MAX)?;
+        if raw_device.capability.len() > XTOYS_CAPABILITIES_MAX {
+            return invalid(
+                "xtoys.device.capability",
+                format!("at most {XTOYS_CAPABILITIES_MAX} capabilities per device"),
+            );
+        }
+        let mut features: Vec<String> = Vec::new();
+        let mut capabilities = Vec::new();
+        for raw_cap in raw_device.capability {
+            validate_ident("xtoys.device.capability.feature", &raw_cap.feature, 64)?;
+            if features.contains(&raw_cap.feature) {
+                return invalid(
+                    "xtoys.device.capability.feature",
+                    format!("`{}` is declared twice for one device", raw_cap.feature),
+                );
+            }
+            features.push(raw_cap.feature.clone());
+            let max = match (Feature::from_action(&raw_cap.feature), raw_cap.max) {
+                (Some(feature), Some(max)) => match u8::try_from(max) {
+                    Ok(max) if (1..=feature.api_max).contains(&max) => Some(max),
+                    _ => {
+                        return invalid(
+                            "xtoys.device.capability.max",
+                            format!(
+                                "{max} is outside 1..={} for {}",
+                                feature.api_max, feature.action
+                            ),
+                        );
+                    }
+                },
+                (Some(feature), None) => {
+                    return invalid(
+                        "xtoys.device.capability.max",
+                        format!(
+                            "{} is a gate feature; its declaration must state a max \
+                             in 1..={}",
+                            feature.action, feature.api_max
+                        ),
+                    );
+                }
+                (None, Some(_)) => {
+                    return invalid(
+                        "xtoys.device.capability.max",
+                        format!(
+                            "`{}` is not a gate feature; an unmapped capability \
+                             carries no max (the gate refuses it by name)",
+                            raw_cap.feature
+                        ),
+                    );
+                }
+                (None, None) => None,
+            };
+            capabilities.push(XtoysCapabilityDecl {
+                feature: raw_cap.feature,
+                max,
+            });
+        }
+        devices.push(XtoysDeviceDecl {
+            slug,
+            name: raw_device.name,
+            kind: raw_device.kind,
+            class_e: raw_device.class_e.unwrap_or(false),
+            waveform_documented: raw_device.waveform_documented.unwrap_or(false),
+            capabilities,
+        });
+    }
+    Ok(XtoysConfig {
+        enabled: raw.enabled.unwrap_or(defaults.enabled),
+        webhook_id_pass_entry,
+        auth_token_pass_entry,
+        devices,
+    })
+}
+
 /// The `[buttplug]` section: the embedded Buttplug provider's knobs.
 /// Same fail-closed discipline as the top level — unknown keys refuse.
 #[derive(Deserialize)]
@@ -325,6 +533,38 @@ struct RawServerApi {
     enabled: Option<bool>,
     token_pass_entry: Option<String>,
     uid_pass_entry: Option<String>,
+}
+
+/// The `[xtoys]` section (DESIGN §5.2). Same fail-closed discipline:
+/// it can name password-store paths only — a webhook id value has
+/// no field to land in, and an unknown key refuses the whole config.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawXtoys {
+    enabled: Option<bool>,
+    webhook_id_pass_entry: Option<String>,
+    auth_token_pass_entry: Option<String>,
+    #[serde(default)]
+    device: Vec<RawXtoysDevice>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawXtoysDevice {
+    slug: String,
+    name: String,
+    kind: Option<String>,
+    class_e: Option<bool>,
+    waveform_documented: Option<bool>,
+    #[serde(default)]
+    capability: Vec<RawXtoysCapability>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawXtoysCapability {
+    feature: String,
+    max: Option<i64>,
 }
 
 impl Config {
@@ -429,6 +669,10 @@ impl Config {
             tcode: match raw.tcode {
                 None => TcodeConfig::default(),
                 Some(section) => validate_tcode(section)?,
+            },
+            xtoys: match raw.xtoys {
+                None => XtoysConfig::default(),
+                Some(section) => validate_xtoys(section)?,
             },
         })
     }
@@ -1154,5 +1398,108 @@ function = "Suction"
             Config::from_toml_str("[rumble]\n[[rumble.source]]\nid = \"a\"\ntoken = \"x\"\n")
                 .unwrap_err();
         assert_eq!(error.code, ErrorCode::ConfigInvalid);
+    }
+
+    // --- xtoys ---
+
+    #[test]
+    fn xtoys_defaults_off_with_store_path() {
+        let config = Config::from_toml_str("").unwrap();
+        assert!(!config.xtoys.enabled);
+        assert_eq!(
+            config.xtoys.webhook_id_pass_entry,
+            XTOYS_WEBHOOK_ID_PASS_ENTRY_DEFAULT
+        );
+        assert_eq!(config.xtoys.auth_token_pass_entry, None);
+        assert!(config.xtoys.devices.is_empty());
+        assert_eq!(config.xtoys, XtoysConfig::default());
+    }
+
+    #[test]
+    fn xtoys_section_declares_devices_and_paths() {
+        let text = "[xtoys]\nenabled = true\nwebhook_id_pass_entry = \"xtoys/main-hook\"\n\
+                    auth_token_pass_entry = \"xtoys/main-token\"\n\
+                    [[xtoys.device]]\nslug = \"lush-4\"\nname = \"Lush 4\"\n\
+                    kind = \"Vibrator\"\n\
+                    [[xtoys.device.capability]]\nfeature = \"Vibrate\"\nmax = 20\n\
+                    [[xtoys.device]]\nslug = \"estim-unit\"\nname = \"EStim Unit\"\n\
+                    class_e = true\nwaveform_documented = false\n\
+                    [[xtoys.device.capability]]\nfeature = \"Shock\"\n";
+        let config = Config::from_toml_str(text).unwrap();
+        assert!(config.xtoys.enabled);
+        assert_eq!(config.xtoys.webhook_id_pass_entry, "xtoys/main-hook");
+        assert_eq!(
+            config.xtoys.auth_token_pass_entry.as_deref(),
+            Some("xtoys/main-token")
+        );
+        assert_eq!(config.xtoys.devices.len(), 2);
+        let lush = &config.xtoys.devices[0];
+        assert_eq!(lush.slug, "lush-4");
+        assert_eq!(lush.capabilities.len(), 1);
+        assert_eq!(lush.capabilities[0].max, Some(20));
+        assert!(!lush.class_e);
+        let estim = &config.xtoys.devices[1];
+        assert!(estim.class_e);
+        assert!(!estim.waveform_documented);
+        // An electrical modality is carried unmapped, never folded
+        // into a motor feature (SAFETY-ADVISORY-CLASS-E.md).
+        assert_eq!(estim.capabilities[0].feature, "Shock");
+        assert_eq!(estim.capabilities[0].max, None);
+    }
+
+    #[test]
+    fn xtoys_credential_values_and_bad_shapes_refuse() {
+        // A webhook id VALUE has no field to land in.
+        let error = Config::from_toml_str("[xtoys]\nwebhook_id = \"abc123\"\n").unwrap_err();
+        assert_eq!(error.code, ErrorCode::ConfigInvalid);
+        // Wrong types refuse rather than coerce.
+        let error = Config::from_toml_str("[xtoys]\nenabled = \"yes\"\n").unwrap_err();
+        assert_eq!(error.code, ErrorCode::ConfigInvalid);
+        // A pass entry is a relative store path, never a traversal.
+        let message = refused_field("[xtoys]\nwebhook_id_pass_entry = \"../secret\"\n");
+        assert!(message.contains("xtoys.webhook_id_pass_entry"), "{message}");
+    }
+
+    #[test]
+    fn xtoys_declaration_validation_refuses() {
+        let device = |body: &str| format!("[xtoys]\n[[xtoys.device]]\n{body}");
+        // Slug charset: uppercase and a leading dash both refuse.
+        let message = refused_field(&device("slug = \"Lush\"\nname = \"x\"\n"));
+        assert!(message.contains("xtoys.device.slug"), "{message}");
+        let message = refused_field(&device("slug = \"-lush\"\nname = \"x\"\n"));
+        assert!(message.contains("xtoys.device.slug"), "{message}");
+        // Duplicate slugs refuse: a slug is a device identity.
+        let text = format!(
+            "{}{}",
+            device("slug = \"a\"\nname = \"x\"\n"),
+            "[[xtoys.device]]\nslug = \"a\"\nname = \"y\"\n"
+        );
+        let message = refused_field(&text);
+        assert!(message.contains("xtoys.device.slug"), "{message}");
+        // A gate feature without a max refuses: the declaration is
+        // data the gate trusts.
+        let message = refused_field(&device(
+            "slug = \"a\"\nname = \"x\"\n[[xtoys.device.capability]]\nfeature = \"Vibrate\"\n",
+        ));
+        assert!(message.contains("xtoys.device.capability.max"), "{message}");
+        // A max above the feature's API maximum refuses (Pump is 3).
+        let message = refused_field(&device(
+            "slug = \"a\"\nname = \"x\"\n[[xtoys.device.capability]]\nfeature = \"Pump\"\nmax = 20\n",
+        ));
+        assert!(message.contains("xtoys.device.capability.max"), "{message}");
+        // An unmapped feature claiming a max refuses.
+        let message = refused_field(&device(
+            "slug = \"a\"\nname = \"x\"\n[[xtoys.device.capability]]\nfeature = \"Shock\"\nmax = 100\n",
+        ));
+        assert!(message.contains("xtoys.device.capability.max"), "{message}");
+    }
+
+    #[test]
+    fn xtoys_narrowed_max_is_accepted() {
+        // A declaration may narrow a device below the API maximum.
+        let text = "[xtoys]\n[[xtoys.device]]\nslug = \"a\"\nname = \"x\"\n\
+                    [[xtoys.device.capability]]\nfeature = \"Pump\"\nmax = 2\n";
+        let config = Config::from_toml_str(text).unwrap();
+        assert_eq!(config.xtoys.devices[0].capabilities[0].max, Some(2));
     }
 }

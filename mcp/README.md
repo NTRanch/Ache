@@ -3,7 +3,7 @@
 mcp-name: io.github.NTRanch/ache
 
 The unified haptics MCP stdio server, built by Nice Thoughts Ranch.
-One server, three device providers behind a seam:
+One server, five device providers behind a seam:
 
 - **Lovense** — toys over the Lovense Standard API **local Game Mode**
   route (the original server, carried over unchanged in behavior).
@@ -22,6 +22,18 @@ One server, three device providers behind a seam:
   (see Configuration); the token value never appears in config,
   logs, or results. Lovense Live Control and Control Link have no
   third-party API and are not part of this provider.
+- **TCode** — multi-axis devices (SR6/OSR2/SSR1) over UDP or serial,
+  driven as axis frames through the program engine only.
+- **XToys** (ache growth programme, DESIGN §5.2) — toys paired in a
+  user's XToys session, driven through XToys' webhook relay by the
+  reference script in [`../xtoys/`](../xtoys/). **Opt-in and off by
+  default.** Devices are declared in configuration (the webhook
+  cannot enumerate) and exist only when the script's probe confirms
+  them live. Its webhook id is referenced by password-store path
+  only, like every other credential here. One honest weakening,
+  stated wherever the claim could be read: stop on this route is
+  **synchronous dispatch with acknowledged zero** over a third-party
+  relay — not a synchronous zero (see the safety contract).
 
 The governing brief is [`../MCP-BRIEF.md`](../MCP-BRIEF.md) (see its
 2026-10-27 amendment for the unification); build tracking is Phase 6
@@ -56,7 +68,14 @@ it binds **every** provider, enforced by the same code:
   `capability_unsupported` refusal, not a silent no-op.
 - **Synchronous stop.** `lovense_stop` zeroes every device on every
   provider before it answers, and latches the master off. It is
-  callable in any state and is never gated.
+  callable in any state and is never gated. One route's honest
+  exception: on the XToys route the zero crosses a third-party cloud
+  relay and a browser tab, so what is synchronous there is the
+  *dispatch* — the call returns only after the script's
+  acknowledgement or a bounded timeout, a timeout is reported as an
+  unconfirmed zero (never dressed as a synchronous one) and latches
+  the route off until a fresh probe, and the script zeroes its toys
+  on its own if ache's heartbeats cease.
 - **No resume on reconnect.** A dropped session zeroes output and
   latches off; so do a watchdog trip and the shutdown path. Recovery
   is always a fresh explicit arm.
@@ -83,7 +102,7 @@ is refused with -32022; newline-delimited JSON-RPC on stdio):
 | --- | --- |
 | `lovense_status` | State (`unconfigured`, `mock`, `ready`), transport, target, armed, output active, session health, ceiling, watchdog, version, plus a per-provider account under `providers`. Makes no network call. |
 | `lovense_toys` | The Lovense provider's toys, original shape. Mock: the two fixture toys. Real with a host: one `GetToys` request, result reported honestly. Real without a host: `target_unconfigured` error and no network call. Safe while disarmed; arms nothing. |
-| `ache_devices` | Every device across every provider in the unified model: `lovense:<toy id>` / `buttplug:<index>` / `serverapi:<toy id>` ids, provider, name, battery, capabilities as data (each with its max on the unified 0..=20 scale, or `null` when reported but unmapped). A provider that cannot enumerate reports its typed error in its entry; the call fails only when no provider could enumerate. |
+| `ache_devices` | Every device across every provider in the unified model: `lovense:<toy id>` / `buttplug:<index>` / `serverapi:<toy id>` / `xtoys:<slug>` ids, provider, name, battery, capabilities as data (each with its max on the unified 0..=20 scale, or `null` when reported but unmapped). A Class E (electrical) device additionally carries its `class_marks` — no surface may present one without its mark. A provider that cannot enumerate reports its typed error in its entry; the call fails only when no provider could enumerate. |
 | `ache_device` | One device by unified id, with its full capability list. Absence is `device_not_found`; a provider that cannot look says so instead. |
 | `lovense_arm` | Arm the master toggle (every provider). Refuses without any target. Starts no output by itself. |
 | `lovense_disarm` | Master off; active output is zeroed on every provider synchronously first. |
@@ -258,7 +277,34 @@ scan_ms = 1500            # 100..=10000; one discovery scan's window
 enabled = false           # the Server API (cloud) provider; opt-in
 token_pass_entry = "lovense/ntr/token"  # password-store PATH of the developer token
 uid_pass_entry = "lovense/ntr/uid"      # password-store PATH of the paired user id
+
+[xtoys]
+enabled = false           # the XToys webhook (cloud) provider; opt-in
+webhook_id_pass_entry = "xtoys/webhook-id"  # password-store PATH of the webhook id
+# auth_token_pass_entry = "xtoys/token"     # shared webhooks only; a PATH, never a value
+[[xtoys.device]]          # one entry per toy block the script drives
+slug = "lush-4"           # the id ache and the script agree on: xtoys:<slug>
+name = "Lush 4"
+[[xtoys.device.capability]]
+feature = "Vibrate"       # a gate feature states its max (1..=the API max)
+max = 20
 ```
+
+The `[xtoys]` section follows the same custody rule: a literal
+webhook id has no field to land in and refuses the config. Devices
+are declarations, not discoveries — each capability's max comes
+from the device's Buttplug protocol definition, IoST record, or
+manufacturer specification, and a declaration may narrow a device
+but never widen it past the feature's API maximum. A capability
+outside the gate's vocabulary (an electrical modality, above all)
+is declared with no `max` and is carried unmapped — the gate
+refuses it by name; it is never folded into a motor modality.
+The Class E (electrical) taxonomy and its honesty rules are the
+estate's SAFETY-ADVISORY-CLASS-E.md; a device declared
+`class_e = true` is presented with its class mark on every
+surface, and the mark states the limit in words: an ache ceiling
+is a percentage of a device-reported maximum, which for
+electrical output does not model electrical safety.
 
 The `[server_api]` entries are paths into the password store, never
 values: a literal `token = "..."` key is refused as an unknown key,
@@ -298,6 +344,22 @@ device's percent range (`strength / 20`). Unified mappings: Vibrate,
 Rotate, Oscillate directly; Pump drives Buttplug's constriction
 output (the air-pump action); position outputs are reported as
 capabilities but not mapped (position is not a strength).
+
+XToys: one outbound WebSocket to `wss://webhook.xtoys.app/<id>`
+(the id is appended at connect time and never logged; shared
+webhooks add an `Authorization: Bearer` handshake header). Messages
+are JSON objects with an `action` key; the vocabulary is fixed by
+DESIGN §5.2 and implemented on the script side by
+[`../xtoys/ache-bridge.js`](../xtoys/ache-bridge.js): ache sends
+`ache_probe` / `ache_function` / `ache_pattern_step` / `ache_stop`
+/ `ache_heartbeat`; the script answers `ache_probe_reply` (the
+declared devices it hosts, with connection state) and
+`ache_stop_ack`. Strengths cross as 0..=100 percents of each
+feature's own scale (Pump full is 100, not 15). Every function
+carries its `seconds` bound — the script auto-zeroes at expiry,
+ache schedules its own stop at the same bound, and while output is
+active ache heartbeats inside the watchdog window so a dead ache,
+relay, or tab each end output at the script's dead-man switch.
 
 ## Build and test
 

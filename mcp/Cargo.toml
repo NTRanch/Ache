@@ -38,6 +38,15 @@ sha2 = "0.11"
 # The TCode provider's serial transport (SR6/OSR2/SSR1 over USB). Already
 # in the lock graph via buttplug_server_hwmgr_serial; same major line.
 serialport = "4"
+# Header types for the XToys relay handshake's Authorization header;
+# the same crate (and version line) tungstenite builds requests on.
+http = "1"
+# The XToys provider's relay transport (DESIGN §5.2): one outbound
+# WebSocket client to the XToys webhook relay. Client only — ache
+# opens no listening socket, so the websocket-server exclusion above
+# is not disturbed. rustls (not native-tls) keeps the TLS stack in
+# the same family as the rest of the tree.
+tungstenite = { version = "0.26", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
 
 [profile.release]
 overflow-checks = true

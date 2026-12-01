@@ -1,4 +1,4 @@
-//! The provider seam: three device providers behind one trait, in the
+//! The provider seam: five device providers behind one trait, in the
 //! estate's provider pattern — a read side (a pure probe, discovery)
 //! and an output side that executes exactly one thing, a
 //! [`AllowedOutput`] plan the `decide()` gate constructed and allowed.
@@ -9,7 +9,7 @@
 //!
 //! The unified device model lives here too: a device is data — an id
 //! namespaced by its provider (`lovense:<toy id>`, `buttplug:<index>`,
-//! `serverapi:<toy id>`),
+//! `serverapi:<toy id>`, `xtoys:<slug>`),
 //! a name, and its capabilities as reported values, each either mapped
 //! onto the unified feature vocabulary (with its maximum on the
 //! unified 0..=20 strength scale) or carried as provider-native data
@@ -40,6 +40,12 @@ pub enum ProviderId {
     /// The TCode multi-axis provider (KoiSync landing): opt-in, off by
     /// default; axis frames only, through the program engine.
     Tcode,
+    /// The XToys webhook provider (ache growth programme DESIGN
+    /// §5.2): opt-in, off by default; commands relay through XToys'
+    /// cloud to a user-run reference script. Stop on this route is
+    /// synchronous dispatch with acknowledged zero, NOT a synchronous
+    /// zero — see `provider_xtoys`.
+    Xtoys,
 }
 
 impl ProviderId {
@@ -49,6 +55,7 @@ impl ProviderId {
             ProviderId::Buttplug => "buttplug",
             ProviderId::ServerApi => "serverapi",
             ProviderId::Tcode => "tcode",
+            ProviderId::Xtoys => "xtoys",
         }
     }
 }
@@ -222,8 +229,8 @@ impl Capability {
 /// One device in the unified model.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Device {
-    /// Unified id: `lovense:<toy id>`, `buttplug:<index>`, or
-    /// `serverapi:<toy id>`.
+    /// Unified id: `lovense:<toy id>`, `buttplug:<index>`,
+    /// `serverapi:<toy id>`, or `xtoys:<slug>`.
     pub id: String,
     pub provider: ProviderId,
     pub name: String,
@@ -234,13 +241,23 @@ pub struct Device {
     pub battery: Option<u8>,
     pub capabilities: Vec<Capability>,
     /// Where the capability list came from: `reported` (the device or
-    /// its app said so), `unreported` (the device reported nothing), or `fixture` (test data).
+    /// its app said so), `unreported` (the device reported nothing),
+    /// `declared` (configuration declares it, from the device's
+    /// protocol definition / census record, and a live probe
+    /// confirmed the device — the XToys route), or `fixture` (test
+    /// data).
     pub capability_source: &'static str,
+    /// Safety class marks the surface must carry with this device
+    /// (SAFETY-ADVISORY-CLASS-E.md §6: no surface may present a
+    /// Class E device without its class mark). Empty for unmarked
+    /// devices; emitted in `to_json` only when non-empty, so other
+    /// providers' device JSON is byte-unchanged.
+    pub class_marks: Vec<Value>,
 }
 
 impl Device {
     pub fn to_json(&self) -> Value {
-        json!({
+        let mut value = json!({
             "id": self.id,
             "provider": self.provider.as_str(),
             "name": self.name,
@@ -250,7 +267,11 @@ impl Device {
             "capability_source": self.capability_source,
             "action_bindings": self.bindings_json(),
             "route_reductions": self.reductions_json(),
-        })
+        });
+        if !self.class_marks.is_empty() {
+            value["class_marks"] = Value::Array(self.class_marks.clone());
+        }
+        value
     }
 
     fn bindings_json(&self) -> Vec<Value> {
@@ -452,6 +473,7 @@ fn toy_to_device(toy: &Toy) -> Device {
         battery: toy.battery,
         capabilities,
         capability_source,
+        class_marks: Vec::new(),
     }
 }
 
@@ -630,6 +652,7 @@ impl FakeButtplug {
                 battery: None,
                 capabilities: vec![capability("Vibrate", "Vibrate")],
                 capability_source: "fixture",
+                class_marks: Vec::new(),
             },
             Device {
                 id: "buttplug:1".to_string(),
@@ -642,6 +665,7 @@ impl FakeButtplug {
                     capability("Rotate", "Rotate"),
                 ],
                 capability_source: "fixture",
+                class_marks: Vec::new(),
             },
         ]
     }
@@ -1060,6 +1084,7 @@ mod for_her_tests {
             battery: None,
             capabilities,
             capability_source: "reported",
+            class_marks: Vec::new(),
         }
     }
     fn fredorch() -> Device {

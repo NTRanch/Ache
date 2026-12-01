@@ -3,6 +3,32 @@
 All notable changes to this repository's MCP server. Versions are the
 crate version in `mcp/Cargo.toml`.
 
+## Unreleased
+
+- XToys webhook provider (ache growth programme DESIGN §5.2; Owner
+  commissions 2026-11-30: the XToys route, Q2 webhook-id custody in
+  the password store, Q6 the reference script published in this
+  repo): a fifth provider behind the one `decide()` gate, opt-in
+  and off by default. Devices are declared in `[xtoys]` config
+  (capabilities from the devices' protocol definitions / IoST
+  records) and exist only when the reference script's probe
+  confirms them live over the XToys cloud relay. The reference
+  script ships in `xtoys/` (`ache-bridge.js` contract logic +
+  wiring guide). No new tools; the surface stays 16.
+- The route's one weakening is stated, not hidden: stop here is
+  synchronous dispatch with acknowledged zero over a third-party
+  relay — not a synchronous zero. An unacknowledged stop is a
+  typed failure and latches the route off until a fresh probe; the
+  script auto-zeroes at each function's bound and keeps a heartbeat
+  dead-man armed. The provider note in `lovense_status` says the
+  same in words.
+- Class E (electrical) devices declared on this route are carried
+  with a `class_marks` entry in `ache_devices` output (the
+  advisory's rule: no surface presents a Class E device without its
+  mark), and an electrical capability is declared unmapped — the
+  gate refuses it by name; it is never folded into a motor
+  modality. Other providers' device JSON is byte-unchanged.
+
 ## 1.6.0 — 2026-11-30 — over-ceiling refusal, Android landing, IoST/BLE census
 
 A minor release: new capability and an Owner-ruled safety amendment,

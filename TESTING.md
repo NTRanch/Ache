@@ -58,6 +58,32 @@ before any Lovense software is involved.
 Gate: transport passes the full suite against the stub, including
 every misbehavior mode ending in a safe, player-visible state.
 
+## XToys route — fake webhook rung (parallel track)
+
+The XToys provider's equivalent of Rung 2, at the relay boundary
+instead of the Remote endpoint:
+
+- The provider runs against `FakeXtoysTransport`, an in-process
+  script peer: probe replies with configured blocks, stop acks,
+  full message recording. The contract tests cover payload shape,
+  percent conversion per feature scale, declared ∩
+  probe-confirmed discovery, and every failure mode failing
+  closed: script silent (`target_unreachable`, never a fake empty
+  device list), malformed probe reply (`response_invalid`), sends
+  failing, and a stop ack withheld — the zero reports unconfirmed
+  and the route latches off until a fresh probe.
+- One loopback test runs the real `WsTransport` against a local
+  WebSocket server on 127.0.0.1 playing the reference script's
+  contract end to end (probe → function → acknowledged zero).
+- The script side is gated too: `xtoys/ache-bridge.js` is plain
+  JavaScript over a small adapter surface, smoke-tested with a
+  fake adapter (probe reply shape, function expiry, stop ack after
+  zero, dead-man).
+
+The live rung (a real XToys session, the Owner's webhook, real
+toys) is Owner-gated like Rung 4 and has not run: the webhook id
+is the Owner's to create and store.
+
 ## Rung 3 — The real Remote app, no toy
 
 Lovense Remote on PC, Game Mode enabled, LAN enabled, bridge

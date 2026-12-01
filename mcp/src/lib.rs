@@ -1,11 +1,13 @@
-//! ache — the unified haptics MCP server. One server, three
+//! ache — the unified haptics MCP server. One server, five
 //! providers behind a seam: Lovense toys over the Standard API local
 //! Game Mode route, Buttplug devices over an embedded in-process
-//! Buttplug server, and the opt-in Lovense Server API cloud route
+//! Buttplug server, the opt-in Lovense Server API cloud route
 //! (step 4, D-1451; off by default, its developer token referenced
-//! by password-store path only). Every output on every provider
-//! passes the pure `decide()` gate in `decide.rs` before it can
-//! reach a device.
+//! by password-store path only), the TCode multi-axis provider, and
+//! the opt-in XToys webhook cloud route (DESIGN §5.2; off by
+//! default, its webhook id referenced by password-store path only).
+//! Every output on every provider passes the pure `decide()` gate
+//! in `decide.rs` before it can reach a device.
 //!
 //! The protocol layer is rmcp, modern era only (2026-07-28), behind
 //! the byte-level era guard in `guard.rs`, which owns the
@@ -34,6 +36,7 @@ mod provider;
 mod provider_buttplug;
 mod provider_server_api;
 mod provider_tcode;
+mod provider_xtoys;
 #[cfg(test)]
 mod replay_tests;
 mod rumble;
@@ -89,7 +92,7 @@ fn serve_session(
     stdout: guard::SharedStdout,
 ) -> u8 {
     eprintln!(
-        "ache {}: lovense transport {}, buttplug {}, server api {}, unified output core (decide()-gated)",
+        "ache {}: lovense transport {}, buttplug {}, server api {}, xtoys {}, unified output core (decide()-gated)",
         server::SERVER_VERSION,
         config.transport.as_str(),
         if config.buttplug_enabled {
@@ -102,18 +105,25 @@ fn serve_session(
         } else {
             "disabled"
         },
+        if config.xtoys.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
     );
     let transport = transport::from_config(&config);
     let buttplug = buttplug_provider(&config);
     let (server_api, pairing) = server_api_provider(&config);
     let rumble = config.rumble.clone();
     let config_for_tcode = config.clone();
+    let xtoys = xtoys_provider(&config);
     let server = Arc::new(
         Server::new(config, transport)
             .with_buttplug(buttplug)
             .with_server_api(server_api)
             .with_pairing(pairing)
-            .with_tcode(tcode_provider(&config_for_tcode)),
+            .with_tcode(tcode_provider(&config_for_tcode))
+            .with_xtoys(xtoys),
     );
     // The ache.rumble/v1 live input: only when the operator turned it
     // on AND named a socket. Off is the default; a socket that cannot
@@ -382,5 +392,89 @@ fn server_api_provider(config: &Config) -> (Box<dyn DeviceProvider>, Box<dyn Pai
             ));
             (Box::new(provider.clone()), Box::new(provider))
         }
+    }
+}
+
+/// Wire the XToys webhook provider for a config (DESIGN §5.2),
+/// mirroring `server_api_provider`. Disabled (the default) wires
+/// the inert provider. Mock mode gets the provider over the fixture
+/// transport (no relay, no credential store): the script peer
+/// reports the declared devices as connected — or, with no devices
+/// declared, two built-in fixture declarations — all labelled
+/// fixture. Real mode gets the relay transport; the webhook id
+/// loads lazily from the password store on first use, never at
+/// startup, and never blocks serving.
+fn xtoys_provider(config: &Config) -> Box<dyn DeviceProvider> {
+    use provider_xtoys::{FakeXtoysTransport, ProbeBlock, WsTransport, XtoysProvider};
+    if !config.xtoys.enabled {
+        return Box::new(InertProvider::disabled(
+            ProviderId::Xtoys,
+            "xtoys provider is disabled by configuration \
+             ([xtoys] enabled = false); local routes remain the default",
+        ));
+    }
+    match config.transport {
+        TransportKind::Mock => {
+            let mut section = config.xtoys.clone();
+            if section.devices.is_empty() {
+                section.devices = vec![
+                    config::XtoysDeviceDecl {
+                        slug: "fixture-vibe".to_string(),
+                        name: "Fixture Vibe (xtoys)".to_string(),
+                        kind: Some("Vibrator".to_string()),
+                        class_e: false,
+                        waveform_documented: false,
+                        capabilities: vec![config::XtoysCapabilityDecl {
+                            feature: "Vibrate".to_string(),
+                            max: Some(20),
+                        }],
+                    },
+                    config::XtoysDeviceDecl {
+                        slug: "fixture-multi".to_string(),
+                        name: "Fixture Multi (xtoys)".to_string(),
+                        kind: Some("Vibrator".to_string()),
+                        class_e: false,
+                        waveform_documented: false,
+                        capabilities: vec![
+                            config::XtoysCapabilityDecl {
+                                feature: "Vibrate".to_string(),
+                                max: Some(20),
+                            },
+                            config::XtoysCapabilityDecl {
+                                feature: "Rotate".to_string(),
+                                max: Some(20),
+                            },
+                        ],
+                    },
+                ];
+            }
+            let fake = FakeXtoysTransport::new();
+            fake.set_blocks(
+                section
+                    .devices
+                    .iter()
+                    .map(|decl| ProbeBlock {
+                        slug: decl.slug.clone(),
+                        block: decl.kind.clone(),
+                        connected: true,
+                    })
+                    .collect(),
+            );
+            Box::new(XtoysProvider::new(
+                &section,
+                Arc::new(fake),
+                config.watchdog_secs,
+                true,
+            ))
+        }
+        TransportKind::Real => Box::new(XtoysProvider::new(
+            &config.xtoys,
+            Arc::new(WsTransport::new(
+                &config.xtoys,
+                Box::new(provider_server_api::PassSecretSource),
+            )),
+            config.watchdog_secs,
+            false,
+        )),
     }
 }

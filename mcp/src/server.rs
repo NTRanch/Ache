@@ -113,6 +113,10 @@ pub struct Server {
     rumble_targets: Mutex<std::collections::BTreeMap<String, Device>>,
     /// The TCode provider (KoiSync landing): disabled unless wired.
     tcode: Arc<TcodeProvider>,
+    /// The XToys webhook provider (DESIGN §5.2): inert unless the
+    /// operator enabled it in config and production wiring replaced
+    /// it. Inert is its default state in every sense.
+    xtoys: Arc<dyn DeviceProvider>,
     /// Loaded frozen specs, seeded with the estate library.
     library: Mutex<Library>,
     /// The current (or last) program run.
@@ -225,6 +229,11 @@ impl Server {
                 "server api provider is disabled by configuration \
                  ([server_api] enabled = false); local routes remain the default",
             )),
+            xtoys: Arc::new(InertProvider::disabled(
+                ProviderId::Xtoys,
+                "xtoys provider is disabled by configuration \
+                 ([xtoys] enabled = false); local routes remain the default",
+            )),
             state: Arc::new(Mutex::new(SafetyState::new())),
             output_lock: Arc::new(Mutex::new(())),
             score: Mutex::new(None),
@@ -266,6 +275,13 @@ impl Server {
         self
     }
 
+    /// Wire the XToys webhook provider behind the seam (DESIGN §5.2).
+    #[must_use]
+    pub fn with_xtoys(mut self, xtoys: Box<dyn DeviceProvider>) -> Server {
+        self.xtoys = Arc::from(xtoys);
+        self
+    }
+
     fn lock_state(&self) -> MutexGuard<'_, SafetyState> {
         // A poisoned lock only means a thread panicked mid-update; the
         // state value is still coherent, so keep serving.
@@ -283,6 +299,7 @@ impl Server {
             || self.buttplug.probe().available
             || self.server_api.probe().available
             || self.tcode.probe().available
+            || self.xtoys.probe().available
     }
 
     fn snapshot(&self) -> crate::decide::GateSnapshot {
@@ -502,6 +519,7 @@ impl Server {
                 "buttplug": self.buttplug.probe().to_json(),
                 "serverapi": self.server_api.probe().to_json(),
                 "tcode": self.tcode.probe().to_json(),
+                "xtoys": self.xtoys.probe().to_json(),
             },
             "server": { "name": SERVER_NAME, "version": SERVER_VERSION },
         })
@@ -539,6 +557,7 @@ impl Server {
             self.buttplug.as_ref() as &dyn DeviceProvider,
             self.server_api.as_ref() as &dyn DeviceProvider,
             self.tcode.as_ref() as &dyn DeviceProvider,
+            self.xtoys.as_ref() as &dyn DeviceProvider,
         ] {
             let probe = provider.probe();
             let mut entry = Map::new();
@@ -622,11 +641,13 @@ impl Server {
             self.server_api.as_ref()
         } else if id.starts_with("tcode:") {
             self.tcode.as_ref()
+        } else if id.starts_with("xtoys:") {
+            self.xtoys.as_ref()
         } else {
             return Err(AcheError::new(
                 ErrorCode::RequestInvalid,
                 format!(
-                    "device id {id:?} must start with `lovense:`, `buttplug:`, `serverapi:`, or `tcode:`"
+                    "device id {id:?} must start with `lovense:`, `buttplug:`, `serverapi:`, `tcode:`, or `xtoys:`"
                 ),
             ));
         };
@@ -716,14 +737,20 @@ impl Server {
         let buttplug = self.buttplug.zero();
         let server_api = self.server_api.zero();
         let tcode = self.tcode.zero();
-        match (lovense, buttplug, server_api, tcode) {
-            (Ok(lovense_sent), Ok(buttplug_sent), Ok(server_api_sent), Ok(tcode_sent)) => {
-                Ok(lovense_sent || buttplug_sent || server_api_sent || tcode_sent)
-            }
-            (Err(error), _, _, _)
-            | (_, Err(error), _, _)
-            | (_, _, Err(error), _)
-            | (_, _, _, Err(error)) => {
+        let xtoys = self.xtoys.zero();
+        match (lovense, buttplug, server_api, tcode, xtoys) {
+            (
+                Ok(lovense_sent),
+                Ok(buttplug_sent),
+                Ok(server_api_sent),
+                Ok(tcode_sent),
+                Ok(xtoys_sent),
+            ) => Ok(lovense_sent || buttplug_sent || server_api_sent || tcode_sent || xtoys_sent),
+            (Err(error), _, _, _, _)
+            | (_, Err(error), _, _, _)
+            | (_, _, Err(error), _, _)
+            | (_, _, _, Err(error), _)
+            | (_, _, _, _, Err(error)) => {
                 self.lock_state().on_session_drop();
                 Err(error)
             }
@@ -743,7 +770,8 @@ impl Server {
         let buttplug_failed = self.buttplug.zero().is_err();
         let server_api_failed = self.server_api.zero().is_err();
         let tcode_failed = self.tcode.zero().is_err();
-        if lovense_failed || buttplug_failed || server_api_failed || tcode_failed {
+        let xtoys_failed = self.xtoys.zero().is_err();
+        if lovense_failed || buttplug_failed || server_api_failed || tcode_failed || xtoys_failed {
             self.lock_state().on_session_drop();
         }
     }
@@ -846,6 +874,19 @@ impl Server {
                 ErrorCode::CapabilityUnsupported,
                 "tcode devices take axis frames from ache_program_run only",
             )),
+            ProviderId::Xtoys => {
+                let effective = plan_effective(&plan);
+                self.finish_output(
+                    self.xtoys.execute(&plan),
+                    json!({
+                        "sent": true,
+                        "provider": "xtoys",
+                        "device": target.id,
+                        "gate": { "decision": "allow", "clamped": clamped },
+                        "effective": effective,
+                    }),
+                )
+            }
         }
     }
 
@@ -879,7 +920,9 @@ impl Server {
                     ProviderId::ServerApi => {
                         device.id.strip_prefix("serverapi:").unwrap().to_string()
                     }
-                    ProviderId::Buttplug | ProviderId::Tcode => device.id.clone(),
+                    ProviderId::Buttplug | ProviderId::Tcode | ProviderId::Xtoys => {
+                        device.id.clone()
+                    }
                 };
                 targets.push((device.id.clone(), selector, device.caps()));
                 devices.push(device);
@@ -915,6 +958,7 @@ impl Server {
                 ProviderId::Buttplug => self.buttplug.clone(),
                 ProviderId::ServerApi => self.server_api.clone(),
                 ProviderId::Tcode => self.tcode.clone(),
+                ProviderId::Xtoys => self.xtoys.clone(),
             };
             let run = run.clone();
             let output_lock = self.output_lock.clone();
@@ -922,6 +966,7 @@ impl Server {
             let lovense = self.lovense.clone();
             let buttplug = self.buttplug.clone();
             let server_api = self.server_api.clone();
+            let xtoys = self.xtoys.clone();
             // One independently waiting stream per device. Only sends are
             // serialized; no stream owns the lock during its duration.
             let spawned = std::thread::Builder::new()
@@ -949,6 +994,7 @@ impl Server {
                                 let _ = lovense.zero();
                                 let _ = buttplug.zero();
                                 let _ = server_api.zero();
+                                let _ = xtoys.zero();
                                 return;
                             }
                         }
@@ -985,6 +1031,7 @@ impl Server {
                         let _ = lovense.zero();
                         let _ = buttplug.zero();
                         let _ = server_api.zero();
+                        let _ = xtoys.zero();
                         return;
                     }
                     let mut remaining = run.remaining.lock().unwrap();
@@ -1215,6 +1262,7 @@ impl Server {
             buttplug: Arc::clone(&self.buttplug),
             server_api: Arc::clone(&self.server_api),
             tcode: Arc::clone(&self.tcode),
+            xtoys: Arc::clone(&self.xtoys),
         };
         if let Err(error) = std::thread::Builder::new()
             .name("ache-program".into())
@@ -1438,6 +1486,7 @@ impl Server {
             ProviderId::Buttplug => self.buttplug.execute(&plan),
             ProviderId::ServerApi => self.server_api.execute(&plan),
             ProviderId::Tcode => self.tcode.execute(&plan),
+            ProviderId::Xtoys => self.xtoys.execute(&plan),
         };
         let allowed = json!({
             "device": output.device,
@@ -1484,6 +1533,7 @@ struct ProgramWorker {
     buttplug: Arc<dyn DeviceProvider>,
     server_api: Arc<dyn DeviceProvider>,
     tcode: Arc<TcodeProvider>,
+    xtoys: Arc<dyn DeviceProvider>,
 }
 
 enum Halt {
@@ -1504,6 +1554,7 @@ impl ProgramWorker {
             self.buttplug.zero().is_err(),
             self.server_api.zero().is_err(),
             self.tcode.zero().is_err(),
+            self.xtoys.zero().is_err(),
         ];
         failed.iter().any(|f| *f)
     }
@@ -1515,6 +1566,7 @@ impl ProgramWorker {
                 ProviderId::Buttplug => self.buttplug.execute(plan),
                 ProviderId::ServerApi => self.server_api.execute(plan),
                 ProviderId::Tcode => self.tcode.execute(plan),
+                ProviderId::Xtoys => self.xtoys.execute(plan),
             },
             Gated::Axes { frame, .. } => self.tcode.execute_axes(frame),
         }
@@ -1640,7 +1692,7 @@ fn retarget(intent: OutputIntent, device: &Device) -> OutputIntent {
             .strip_prefix("serverapi:")
             .unwrap_or(&device.id)
             .to_string(),
-        ProviderId::Buttplug | ProviderId::Tcode => device.id.clone(),
+        ProviderId::Buttplug | ProviderId::Tcode | ProviderId::Xtoys => device.id.clone(),
     };
     match intent {
         OutputIntent::Function(mut intent) => {
@@ -3010,6 +3062,154 @@ mod tests {
         assert_eq!(vibrator["capabilities"][0]["steps"], 20);
     }
 
+    // --- xtoys (DESIGN §5.2) ------------------------------------------
+
+    use crate::provider_xtoys::{FakeXtoysTransport, ProbeBlock, XtoysProvider};
+
+    /// A server with the XToys provider wired over the fixture
+    /// transport: one declared device, probe-confirmed by the fake
+    /// script. The Lovense side is the plain mock transport.
+    fn xtoys_server() -> (Server, FakeXtoysTransport) {
+        let config = Config::from_toml_str(
+            "[xtoys]\nenabled = true\n\
+             [[xtoys.device]]\nslug = \"lush-4\"\nname = \"Lush 4\"\n\
+             [[xtoys.device.capability]]\nfeature = \"Vibrate\"\nmax = 20\n\
+             [[xtoys.device.capability]]\nfeature = \"Pump\"\nmax = 3\n",
+        )
+        .unwrap();
+        let watchdog_secs = config.watchdog_secs;
+        let fake = FakeXtoysTransport::new();
+        fake.set_blocks(vec![ProbeBlock {
+            slug: "lush-4".to_string(),
+            block: Some("Vibrator".to_string()),
+            connected: true,
+        }]);
+        let provider =
+            XtoysProvider::new(&config.xtoys, Arc::new(fake.clone()), watchdog_secs, false)
+                .with_timeouts(Duration::from_millis(500), Duration::from_millis(500));
+        let server = Server::new(config, Some(Box::new(MockTransport::new())))
+            .with_xtoys(Box::new(provider));
+        (server, fake)
+    }
+
+    fn xtoys_functions(fake: &FakeXtoysTransport) -> Vec<Value> {
+        fake.sent()
+            .into_iter()
+            .filter(|m| m.get("action").and_then(Value::as_str) == Some("ache_function"))
+            .collect()
+    }
+
+    #[test]
+    fn xtoys_discovery_merges_and_status_states_the_weakened_stop() {
+        let (server, _fake) = xtoys_server();
+        let (devices, is_error) = payload(&call(&server, "ache_devices", json!({})));
+        assert!(!is_error);
+        assert_eq!(devices["providers"]["xtoys"]["count"], 1);
+        let device = devices["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == "xtoys:lush-4")
+            .expect("the xtoys device is in unified discovery");
+        assert_eq!(device["provider"], "xtoys");
+        assert_eq!(device["capability_source"], "declared");
+        let status = status_of(&server);
+        assert_eq!(status["providers"]["xtoys"]["state"], "ready");
+        assert_eq!(status["providers"]["xtoys"]["available"], true);
+        let note = status["providers"]["xtoys"]["note"].as_str().unwrap();
+        assert!(
+            note.contains("NOT a synchronous zero"),
+            "the status surface states the weakened stop in words: {note}"
+        );
+    }
+
+    #[test]
+    fn gated_function_on_an_xtoys_device_executes_and_stop_zeroes_it() {
+        let (server, fake) = xtoys_server();
+        arm(&server);
+        let args =
+            json!({"feature": "Vibrate", "strength": 10, "time_sec": 5, "device": "xtoys:lush-4"});
+        let (ran, is_error) = payload(&call(&server, "lovense_function", args));
+        assert!(!is_error);
+        assert_eq!(ran["provider"], "xtoys");
+        assert_eq!(ran["device"], "xtoys:lush-4");
+        let functions = xtoys_functions(&fake);
+        assert_eq!(functions.len(), 1);
+        assert_eq!(functions[0]["strength"], 50);
+        assert_eq!(functions[0]["seconds"], 5);
+        let (stopped, is_error) = payload(&call(&server, "lovense_stop", json!({})));
+        assert!(!is_error);
+        assert_eq!(stopped["stop_sent"], true);
+        assert!(
+            fake.sent().iter().any(|m| {
+                m.get("action").and_then(Value::as_str) == Some("ache_stop")
+                    && m.get("device").is_none()
+            }),
+            "the stop dispatched the global zero to the script"
+        );
+        assert_eq!(status_of(&server)["armed"], false);
+    }
+
+    #[test]
+    fn xtoys_refusals_match_every_route_and_send_no_function() {
+        let (server, fake) = xtoys_server();
+        // Disarmed: the gate refuses before any function is sent.
+        let args =
+            json!({"feature": "Vibrate", "strength": 10, "time_sec": 5, "device": "xtoys:lush-4"});
+        let (error, is_error) = payload(&call(&server, "lovense_function", args));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "not_armed");
+        assert!(xtoys_functions(&fake).is_empty());
+        arm(&server);
+        // A feature the device does not carry: refused by name.
+        let args =
+            json!({"feature": "Rotate", "strength": 10, "time_sec": 5, "device": "xtoys:lush-4"});
+        let (error, is_error) = payload(&call(&server, "lovense_function", args));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "capability_unsupported");
+        assert!(xtoys_functions(&fake).is_empty());
+        // Over the configured ceiling: REFUSED outright (the 2026-11-29
+        // amendment), never clamped, on this route exactly as on the
+        // local ones.
+        let args =
+            json!({"feature": "Vibrate", "strength": 25, "time_sec": 5, "device": "xtoys:lush-4"});
+        let (error, is_error) = payload(&call(&server, "lovense_function", args));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "over_ceiling");
+        assert!(xtoys_functions(&fake).is_empty());
+        // Over the device max: the GATE clamps (its one clamp site),
+        // and the provider converts the clamped plan — Pump 20
+        // becomes the plan's 3, which is 100% on Pump's scale.
+        let args =
+            json!({"feature": "Pump", "strength": 20, "time_sec": 5, "device": "xtoys:lush-4"});
+        let (ran, is_error) = payload(&call(&server, "lovense_function", args));
+        assert!(!is_error);
+        assert_eq!(ran["gate"]["clamped"], true);
+        assert_eq!(ran["effective"]["strength"], 3);
+        let functions = xtoys_functions(&fake);
+        assert_eq!(functions.len(), 1);
+        assert_eq!(functions[0]["strength"], 100);
+    }
+
+    #[test]
+    fn xtoys_unacknowledged_stop_is_a_session_drop() {
+        let (server, fake) = xtoys_server();
+        arm(&server);
+        let args =
+            json!({"feature": "Vibrate", "strength": 10, "time_sec": 30, "device": "xtoys:lush-4"});
+        payload(&call(&server, "lovense_function", args));
+        // The script stops acking: the stop's zero is unconfirmed,
+        // which is a failure — surfaced, and the session drops.
+        fake.set_ack_stops(false);
+        let (error, is_error) = payload(&call(&server, "lovense_stop", json!({})));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "target_unreachable");
+        let status = status_of(&server);
+        assert_eq!(status["armed"], false, "a drop latches the master off");
+        assert_eq!(status["session_health"], "degraded");
+        assert_eq!(status["providers"]["xtoys"]["state"], "unavailable");
+    }
+
     #[test]
     fn unified_device_query_returns_capabilities_as_data() {
         let (server, ..) = unified();
@@ -4023,6 +4223,7 @@ mod score_tests {
                 battery: None,
                 capabilities,
                 capability_source: "fixture",
+                class_marks: Vec::new(),
             }
         })
         .collect()
