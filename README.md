@@ -155,6 +155,22 @@ to a position axis. So stop ends the program, and the traverse
 already in flight finishes: about 0.2 s at speed 20, up to 8 s at
 speed 1.
 
+Folove devices (Lipstick Bullet, Magic Wearable Vibrator, Smart
+Mini Massager, Super Bullet, Telescopic Wearable Massager,
+Wearable Butterfly) speak an unauthorized clone of the Lovense
+protocol and are identified by the lovense protocol's BLE
+manufacturer-data signature (company 620, data prefix [255, 33])
+in the pinned configuration. They enumerate as the generic
+"Lovense Device" — Folove products on a Lovense-clone wire
+identity, never Lovense products — and ache drives them as
+Vibrate on the generic definition (0–20). Support is at
+family-signature breadth: per-model identity is known only from
+hardware and is not claimed. The Telescopic Wearable Massager
+and the Wearable Butterfly also carry an oscillator their
+hardware evidences; the generic definition does not expose it,
+so oscillate is a recorded reduction on those two models, not a
+driven function.
+
 Still refused, by class:
 
 - **Position / PositionWithDuration** on any other model. That
