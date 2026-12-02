@@ -17,7 +17,8 @@ route + embedded Buttplug + the opt-in Server API cloud route +
 the opt-in XToys webhook cloud route, behind one gated tool
 surface), built under the checklist gates below.
 
-## Start here
+<details>
+<summary>**Start here**</summary>
 
 - [mcp/README.md](mcp/README.md): ache, the unified haptics MCP
   server — its safety contract, tool surface, and configuration.
@@ -37,7 +38,9 @@ surface), built under the checklist gates below.
   references (Projekt Melody, Iced Coffee with Breastmilk,
   CumPartment), with what STROBE takes from each.
 
-## Roadmap
+</details>
+<details>
+<summary>**Roadmap**</summary>
 
 - **Now — v1.0.0 (live on crates.io).** The unified gated server:
   Lovense Standard API (local Game Mode route) + embedded Buttplug
@@ -60,7 +63,9 @@ surface), built under the checklist gates below.
 - **Hardware ladder.** Live-device verification rungs, mock first,
   hardware last and gated, per [TESTING.md](TESTING.md).
 
-## Toy coverage
+</details>
+<details>
+<summary>**Toy coverage**</summary>
 
 ache covers the full Lovense catalog below. One honesty rule governs
 the whole table: Lovense publishes no static per-toy function list —
@@ -127,7 +132,8 @@ configuration — Hush with its full (vibration) capability, Tenera
 modelling vibration only on BLE, its suction reporting on the GM
 routes instead.
 
-### Other brands over BLE (embedded Buttplug provider)
+<details>
+<summary>**Other brands over BLE (embedded Buttplug provider)**</summary>
 
 Any device in the pinned Buttplug device config (12.0.1) is driven
 through its raw outputs: vibrate → Vibrate, rotate → Rotate,
@@ -186,7 +192,10 @@ Still refused, by class:
 - **Led** (JoyHub Rainbow/Peacock): light, not haptics.
 - **Spray**: there is no unified function for fluid release.
 
-## The Lovense surfaces, and which ones are ours
+</details>
+</details>
+<details>
+<summary>**The Lovense surfaces, and which ones are ours**</summary>
 
 Lovense publishes several unrelated API families. Keeping them
 straight is most of the work:
@@ -221,14 +230,18 @@ straight is most of the work:
 5. **Native SDKs.** iOS, Android, and Windows SDKs for standalone
    apps. Not currently planned; noted for completeness.
 
-## Credentials
+</details>
+<details>
+<summary>**Credentials**</summary>
 
 Developer credentials (token, key, IV) live in the studio password
 store under `lovense/ntr/` and are referenced by path only. They are
 never committed to this repo, never pasted into issues or chat, and
 are used only by the server-side flows that require them.
 
-## Official documentation
+</details>
+<details>
+<summary>**Official documentation**</summary>
 
 - Media Sync / Pattern Editor:
   https://developer.lovense.com/docs/media-sync.html
@@ -241,6 +254,9 @@ are used only by the server-side flows that require them.
 - Developer dashboard:
   https://www.lovense.com/user/developer/info
 
-## License
+</details>
+<details>
+<summary>**License**</summary>
 
 Apache-2.0. See [LICENSE](LICENSE).
+</details>
