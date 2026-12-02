@@ -2,7 +2,7 @@
 
 mcp-name: io.github.NTRanch/ache
 
-The unified haptics MCP stdio server, built by Nice Thoughts Ranch.
+The unified haptics MCP server, built by Nice Thoughts Ranch.
 One server, five device providers behind a seam:
 
 - **Lovense** — toys over the Lovense Standard API **local Game Mode**

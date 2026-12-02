@@ -1,6 +1,6 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
-  "description": "ache: unified haptics MCP: Lovense + Buttplug.io behind one surface, gated by decide()",
+  "description": "ache: a unified haptics MCP server: Lovense + Buttplug.io behind one surface, gated by decide()",
   "name": "io.github.NTRanch/ache",
   "packages": [
     {

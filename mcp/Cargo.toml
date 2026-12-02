@@ -3,7 +3,7 @@ name = "ache"
 version = "1.6.0"
 edition = "2024"
 license = "Apache-2.0"
-description = "ache — unified haptics MCP stdio server: Lovense Standard API and embedded Buttplug.io behind one tool surface, every output through the pure decide() safety gate"
+description = "ache — a unified haptics MCP server: Lovense Standard API and embedded Buttplug.io behind one stdio tool surface, every output through the pure decide() safety gate"
 
 readme = "README.md"
 [dependencies]
