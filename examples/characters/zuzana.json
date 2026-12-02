@@ -1,0 +1,120 @@
+{
+  "_note": "Character haptic profile \u2014 Zuzana (Strobe). One file per character, ache.pattern/v1 specs in the seed-library shape: load each pattern with ache_program_load (kind \"pattern\"), run it on a device of the lane's class with ache_program_run, or bind her lanes together in an operator-authored ache.session/v1 session against your own devices. Patterns are data under the gate: every value still passes decide() at run time, master-off and ceilings unchanged. She does not respond to tentative: full-force shapes, a grin-and-flex testing phase, engagement like sport \u2014 then strength goes out of her all at once. Delicate shapes bore her politely and are not encoded. origin_lane: ache-character-scripts-20261201; content_label: nsfw.",
+  "patterns": [
+    {
+      "format": "ache.pattern/v1",
+      "id": "zuzana-full-force",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Zuzana \u2014 full force: the contest (Kama PROFILES 8)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "square",
+              "top": 40,
+              "duration_ms": 5000,
+              "loops": 3
+            },
+            {
+              "kind": "sine",
+              "top": 85,
+              "bottom": 50,
+              "duration_ms": 10000,
+              "loops": 2
+            },
+            {
+              "kind": "square",
+              "top": 90,
+              "duration_ms": 10000
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "sine",
+              "top": 95,
+              "bottom": 70,
+              "duration_ms": 6000
+            },
+            {
+              "kind": "linear",
+              "top": 50,
+              "bottom": 15,
+              "duration_ms": 10000,
+              "falling": true
+            },
+            {
+              "kind": "sine",
+              "top": 28,
+              "bottom": 10,
+              "duration_ms": 10000
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    },
+    {
+      "format": "ache.pattern/v1",
+      "id": "zuzana-the-yield",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Zuzana \u2014 the yield: collapse from power, then astonished softness (Kama PROFILES 8)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "sine",
+              "top": 90,
+              "bottom": 55,
+              "duration_ms": 10000
+            },
+            {
+              "kind": "square",
+              "top": 100,
+              "duration_ms": 8000
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "linear",
+              "top": 100,
+              "bottom": 15,
+              "duration_ms": 6000,
+              "falling": true
+            },
+            {
+              "kind": "sine",
+              "top": 30,
+              "bottom": 10,
+              "duration_ms": 12000,
+              "loops": 2
+            },
+            {
+              "kind": "square",
+              "top": 45,
+              "duration_ms": 1000
+            },
+            {
+              "kind": "sine",
+              "top": 22,
+              "bottom": 8,
+              "duration_ms": 8000
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    }
+  ]
+}

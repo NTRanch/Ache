@@ -1,0 +1,86 @@
+{
+  "_note": "Character haptic profile \u2014 Maren (Strobe + Torogao). One file per character, ache.pattern/v1 specs in the seed-library shape: load each pattern with ache_program_load (kind \"pattern\"), run it on a device of the lane's class with ache_program_run, or bind her lanes together in an operator-authored ache.session/v1 session against your own devices. Patterns are data under the gate: every value still passes decide() at run time, master-off and ceilings unchanged. Nothing about her responds to rush: long held levels, slow swells, a quiet trembling peak, and the deepest afterglow in the cast. No rider-led tempo-setting is encoded \u2014 she is held, and decided for. origin_lane: ache-character-scripts-20261201; content_label: nsfw.",
+  "patterns": [
+    {
+      "format": "ache.pattern/v1",
+      "id": "maren-lay-it-down",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Maren \u2014 lay it down: held, steady, unhurried (Kama PROFILES 4)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "square",
+              "top": 25,
+              "duration_ms": 20000
+            },
+            {
+              "kind": "sine",
+              "top": 45,
+              "bottom": 25,
+              "duration_ms": 20000
+            },
+            {
+              "kind": "square",
+              "top": 50,
+              "duration_ms": 30000
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "sine",
+              "top": 88,
+              "bottom": 75,
+              "duration_ms": 4000,
+              "speed": 3.0,
+              "loops": 3
+            },
+            {
+              "kind": "linear",
+              "top": 20,
+              "bottom": 8,
+              "duration_ms": 15000,
+              "falling": true
+            },
+            {
+              "kind": "square",
+              "top": 12,
+              "duration_ms": 20000
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    },
+    {
+      "format": "ache.pattern/v1",
+      "id": "maren-kept",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Maren \u2014 kept: the deepest afterglow, as its own pattern (Kama PROFILES 4)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "sine",
+              "top": 22,
+              "bottom": 8,
+              "duration_ms": 30000,
+              "loops": 4
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    }
+  ]
+}

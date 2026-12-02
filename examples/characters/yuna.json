@@ -1,0 +1,127 @@
+{
+  "_note": "Character haptic profile \u2014 Yuna (Strobe). One file per character, ache.pattern/v1 specs in the seed-library shape: load each pattern with ache_program_load (kind \"pattern\"), run it on a device of the lane's class with ache_program_run, or bind her lanes together in an operator-authored ache.session/v1 session against your own devices. Patterns are data under the gate: every value still passes decide() at run time, master-off and ceilings unchanged. Plateaus held too perfectly \u2014 arranged, displayed \u2014 then one crack, and at peak the composition collapses entirely. Face-hidden shapes are off-profile and not encoded. origin_lane: ache-character-scripts-20261201; content_label: nsfw.",
+  "patterns": [
+    {
+      "format": "ache.pattern/v1",
+      "id": "yuna-composure",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Yuna \u2014 composure: perfect steps, then the crack (Kama PROFILES 5)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "square",
+              "top": 20,
+              "duration_ms": 10000
+            },
+            {
+              "kind": "square",
+              "top": 35,
+              "duration_ms": 10000
+            },
+            {
+              "kind": "square",
+              "top": 50,
+              "duration_ms": 10000
+            },
+            {
+              "kind": "square",
+              "top": 65,
+              "duration_ms": 2000
+            },
+            {
+              "kind": "square",
+              "top": 30,
+              "duration_ms": 1000
+            },
+            {
+              "kind": "square",
+              "top": 70,
+              "duration_ms": 8000
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "sine",
+              "top": 80,
+              "bottom": 45,
+              "duration_ms": 8000
+            },
+            {
+              "kind": "linear",
+              "top": 40,
+              "bottom": 12,
+              "duration_ms": 10000,
+              "falling": true
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    },
+    {
+      "format": "ache.pattern/v1",
+      "id": "yuna-unposed",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Yuna \u2014 unposed: the composition breaks (Kama PROFILES 5)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "sine",
+              "top": 80,
+              "bottom": 35,
+              "duration_ms": 10000
+            },
+            {
+              "kind": "square",
+              "top": 88,
+              "duration_ms": 4000
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "linear",
+              "top": 88,
+              "bottom": 45,
+              "duration_ms": 3000,
+              "falling": true,
+              "speed": 2.0
+            },
+            {
+              "kind": "square",
+              "top": 20,
+              "duration_ms": 2000
+            },
+            {
+              "kind": "linear",
+              "top": 60,
+              "bottom": 20,
+              "duration_ms": 4000,
+              "falling": true
+            },
+            {
+              "kind": "sine",
+              "top": 30,
+              "bottom": 10,
+              "duration_ms": 10000
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    }
+  ]
+}

@@ -1,0 +1,127 @@
+{
+  "_note": "Character haptic profile \u2014 Solenne (MoonDeep). One file per character, ache.pattern/v1 specs in the seed-library shape: load each pattern with ache_program_load (kind \"pattern\"), run it on a device of the lane's class with ache_program_run, or bind her lanes together in an operator-authored ache.session/v1 session against your own devices. Patterns are data under the gate: every value still passes decide() at run time, master-off and ceilings unchanged. Canon is MoonDeep's design contracts s17 (longitudinal sensitivities), not the Kama cast \u2014 Solenne is not a Kama girl. Her Vibration dimension (s17.10): she reads pattern and tempo the way a musician does, and resolution under a vibration assist resolves more reliably. Her Worn Insertables dimension (s17.8): retained presence as a low, continuous background feed, moved against by her own motion. In-world the instruments are spells and enchanted devices; the patterns are the same shapes. origin_lane: ache-character-scripts-20261201; content_label: nsfw.",
+  "patterns": [
+    {
+      "format": "ache.pattern/v1",
+      "id": "solenne-the-dialects",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Solenne \u2014 the dialects: pattern read like music (MoonDeep contracts s17.10)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "sine",
+              "top": 45,
+              "bottom": 20,
+              "duration_ms": 8000
+            },
+            {
+              "kind": "square",
+              "top": 55,
+              "duration_ms": 1000
+            },
+            {
+              "kind": "square",
+              "top": 15,
+              "duration_ms": 1000
+            },
+            {
+              "kind": "square",
+              "top": 55,
+              "duration_ms": 1000
+            },
+            {
+              "kind": "square",
+              "top": 15,
+              "duration_ms": 1000
+            },
+            {
+              "kind": "square",
+              "top": 55,
+              "duration_ms": 1000
+            },
+            {
+              "kind": "square",
+              "top": 15,
+              "duration_ms": 1000
+            },
+            {
+              "kind": "sine",
+              "top": 60,
+              "bottom": 30,
+              "duration_ms": 8000,
+              "speed": 2.0
+            },
+            {
+              "kind": "linear",
+              "top": 80,
+              "bottom": 40,
+              "duration_ms": 10000
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "square",
+              "top": 90,
+              "duration_ms": 8000
+            },
+            {
+              "kind": "linear",
+              "top": 90,
+              "bottom": 20,
+              "duration_ms": 12000,
+              "falling": true
+            },
+            {
+              "kind": "sine",
+              "top": 26,
+              "bottom": 10,
+              "duration_ms": 10000
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    },
+    {
+      "format": "ache.pattern/v1",
+      "id": "solenne-worn",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Solenne \u2014 worn: a low continuous feed, her own motion against it (MoonDeep contracts s17.8)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "square",
+              "top": 14,
+              "duration_ms": 60000
+            },
+            {
+              "kind": "sine",
+              "top": 28,
+              "bottom": 14,
+              "duration_ms": 20000,
+              "loops": 3
+            },
+            {
+              "kind": "square",
+              "top": 12,
+              "duration_ms": 30000
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    }
+  ]
+}

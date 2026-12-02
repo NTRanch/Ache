@@ -1,0 +1,106 @@
+{
+  "_note": "Character haptic profile \u2014 Lux (Torogao). One file per character, ache.pattern/v1 specs in the seed-library shape: load each pattern with ache_program_load (kind \"pattern\"), run it on a device of the lane's class with ache_program_run, or bind her lanes together in an operator-authored ache.session/v1 session against your own devices. Patterns are data under the gate: every value still passes decide() at run time, master-off and ceilings unchanged. Her primary zone is being recorded: clean, polished, offered angles while the red light is on. Pieces without a lens point cap at warming by her profile \u2014 the look pattern is the exception that proves it: the performance fails beautifully, then she looks straight into the lens. origin_lane: ache-character-scripts-20261201; content_label: nsfw.",
+  "patterns": [
+    {
+      "format": "ache.pattern/v1",
+      "id": "lux-on-record",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Lux \u2014 on record: performance polish (Kama PROFILES 15)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "linear",
+              "top": 50,
+              "bottom": 10,
+              "duration_ms": 10000
+            },
+            {
+              "kind": "sine",
+              "top": 75,
+              "bottom": 45,
+              "duration_ms": 8000,
+              "loops": 3
+            },
+            {
+              "kind": "square",
+              "top": 80,
+              "duration_ms": 6000
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "linear",
+              "top": 45,
+              "bottom": 15,
+              "duration_ms": 10000,
+              "falling": true
+            },
+            {
+              "kind": "sine",
+              "top": 25,
+              "bottom": 10,
+              "duration_ms": 8000
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    },
+    {
+      "format": "ache.pattern/v1",
+      "id": "lux-the-look",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Lux \u2014 the look: her signature frame (Kama PROFILES 15)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "sine",
+              "top": 80,
+              "bottom": 40,
+              "duration_ms": 6000
+            },
+            {
+              "kind": "square",
+              "top": 25,
+              "duration_ms": 2000
+            },
+            {
+              "kind": "square",
+              "top": 100,
+              "duration_ms": 4000
+            },
+            {
+              "kind": "square",
+              "top": 60,
+              "duration_ms": 3000
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "linear",
+              "top": 60,
+              "bottom": 0,
+              "duration_ms": 3000,
+              "falling": true
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    }
+  ]
+}

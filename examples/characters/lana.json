@@ -1,0 +1,165 @@
+{
+  "_note": "Character haptic profile \u2014 Lana (Torogao). One file per character, ache.pattern/v1 specs in the seed-library shape: load each pattern with ache_program_load (kind \"pattern\"), run it on a device of the lane's class with ache_program_run, or bind her lanes together in an operator-authored ache.session/v1 session against your own devices. Patterns are data under the gate: every value still passes decide() at run time, master-off and ceilings unchanged. Toy canon is identity (LANA-TOYS.md): the toy is how her primary zone is addressed, never an accessory. Lanes are her three canon devices \u2014 Domi 2 (wand, she conducts), Lush 3 (wearable, running from the first frame), Osci 2 (oscillator; shipped as a Generic pattern \u2014 ache.pattern/v1 has no Oscillate function and a session binding cannot name one in v1, so the lane binds to a vibrate-class function or waits on that format gap; the loss is named here, not hidden). Escalation follows LANA-TOYS: at peak the second element enters; in afterglow the toys stay in frame, at rest with her. origin_lane: ache-character-scripts-20261201; content_label: nsfw.",
+  "patterns": [
+    {
+      "format": "ache.pattern/v1",
+      "id": "lana-domi-lead",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Lana \u2014 the Domi lead: she conducts (LANA-TOYS; Kama PROFILES 13)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "sine",
+              "top": 70,
+              "bottom": 30,
+              "duration_ms": 6000
+            },
+            {
+              "kind": "square",
+              "top": 85,
+              "duration_ms": 3000
+            },
+            {
+              "kind": "sine",
+              "top": 80,
+              "bottom": 40,
+              "duration_ms": 6000,
+              "speed": 1.5
+            },
+            {
+              "kind": "square",
+              "top": 95,
+              "duration_ms": 5000
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "linear",
+              "top": 60,
+              "bottom": 20,
+              "duration_ms": 8000,
+              "falling": true
+            },
+            {
+              "kind": "sine",
+              "top": 30,
+              "bottom": 15,
+              "duration_ms": 8000
+            },
+            {
+              "kind": "square",
+              "top": 12,
+              "duration_ms": 6000
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    },
+    {
+      "format": "ache.pattern/v1",
+      "id": "lana-lush-worn",
+      "function": "Vibrate",
+      "provenance": {
+        "source": "estate",
+        "title": "Lana \u2014 the Lush, worn from the first frame (LANA-TOYS; Kama PROFILES 13)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "square",
+              "top": 35,
+              "duration_ms": 15000
+            },
+            {
+              "kind": "sine",
+              "top": 65,
+              "bottom": 35,
+              "duration_ms": 10000,
+              "loops": 3
+            },
+            {
+              "kind": "square",
+              "top": 90,
+              "duration_ms": 8000
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "linear",
+              "top": 50,
+              "bottom": 20,
+              "duration_ms": 8000,
+              "falling": true
+            },
+            {
+              "kind": "square",
+              "top": 20,
+              "duration_ms": 10000
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    },
+    {
+      "format": "ache.pattern/v1",
+      "id": "lana-osci-answer",
+      "function": "Generic",
+      "provenance": {
+        "source": "estate",
+        "title": "Lana \u2014 the Osci answer: pressure waves (Generic; see note) (LANA-TOYS; Kama PROFILES 13)",
+        "creator": "ache-character-scripts-20261201"
+      },
+      "sections": [
+        {
+          "blocks": [
+            {
+              "kind": "sine",
+              "top": 60,
+              "bottom": 25,
+              "duration_ms": 4000,
+              "loops": 6
+            },
+            {
+              "kind": "sine",
+              "top": 85,
+              "bottom": 40,
+              "duration_ms": 4000,
+              "loops": 4
+            }
+          ]
+        },
+        {
+          "blocks": [
+            {
+              "kind": "linear",
+              "top": 50,
+              "bottom": 15,
+              "duration_ms": 8000,
+              "falling": true
+            },
+            {
+              "kind": "sine",
+              "top": 28,
+              "bottom": 12,
+              "duration_ms": 8000
+            }
+          ]
+        }
+      ],
+      "loop": "once"
+    }
+  ]
+}
