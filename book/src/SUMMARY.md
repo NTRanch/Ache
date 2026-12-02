@@ -1,0 +1,21 @@
+# Summary
+
+[Introduction](introduction.md)
+
+- [1. Engineering contract](01-engineering-contract.md)
+- [2. Toolchain and build trust](02-toolchain-and-build-trust.md)
+- [3. Structure and naming](03-structure-and-naming.md)
+- [4. Types and state](04-types-and-state.md)
+- [5. Contracts and errors](05-contracts-and-errors.md)
+- [6. Bounds and arithmetic](06-bounds-and-arithmetic.md)
+- [7. Ownership and memory](07-ownership-and-memory.md)
+- [8. Control flow and concurrency](08-control-flow-and-concurrency.md)
+- [9. Unsafe code and foreign interfaces](09-unsafe-code-and-foreign-interfaces.md)
+- [10. Operating-system boundaries](10-operating-system-boundaries.md)
+- [11. Performance and reproducibility](11-performance-and-reproducibility.md)
+- [12. Tests and review gates](12-tests-and-review-gates.md)
+- [13. Complete reference module](13-complete-reference-module.md)
+- [14. Editor integration](14-editor-integration.md)
+- [15. Documentation and media](15-documentation-and-media.md)
+- [16. Review card and validation](16-review-card-and-validation.md)
+- [17. Daddy Style in ache](17-daddy-style-in-ache.md)

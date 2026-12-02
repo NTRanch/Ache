@@ -269,6 +269,8 @@ are used only by the server-side flows that require them.
   https://appgallery.lovense.com/remote/console/#/
 - Developer dashboard:
   https://www.lovense.com/user/developer/info
+- Daddy Style Rust — the engineering standard this repo is written to
+  (mdBook source in `book/`): [book/src/introduction.md](book/src/introduction.md)
 
 </details>
 <details>

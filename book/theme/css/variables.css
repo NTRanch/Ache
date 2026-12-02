@@ -1,0 +1,322 @@
+/* Daddy Style theme for mdBook — hot pink on near-black, high contrast.
+   Every theme class carries the same palette: the book is a dark book.
+   Body text #ffaad4 on #0b0207 measures 11.6:1 (WCAG AAA). */
+
+@font-face {
+  font-family: "DaddyTimeMono Nerd Font";
+  src: url("../fonts/daddytime-mono-nerd-400.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+
+/* Globals */
+
+:root {
+    --sidebar-target-width: 300px;
+    --sidebar-width: min(var(--sidebar-target-width), 80vw);
+    --sidebar-resize-indicator-width: 8px;
+    --sidebar-resize-indicator-space: 2px;
+    --page-padding: 15px;
+    --content-max-width: 750px;
+    --menu-bar-height: 50px;
+    --mono-font: "DaddyTimeMono Nerd Font", ui-monospace, Menlo, Consolas, monospace;
+    --code-font-size: 0.875em;
+    --searchbar-margin-block-start: 5px;
+}
+
+/* Themes — one palette under every name */
+
+.ayu {
+    --bg: #0b0207;
+    --fg: #ffaad4;
+
+    --sidebar-bg: #12030b;
+    --sidebar-fg: #ff9ecb;
+    --sidebar-non-existant: #8a5570;
+    --sidebar-active: #ff69b4;
+    --sidebar-spacer: #3d0a22;
+
+    --scrollbar: #3d0a22;
+
+    --icons: #ff9ecb;
+    --icons-hover: #ffaad4;
+
+    --links: #ff8ac2;
+
+    --inline-code-color: #ffd1e8;
+
+    --theme-popup-bg: #16030d;
+    --theme-popup-border: #3d0a22;
+    --theme-hover: #1f0412;
+
+    --quote-bg: #16030d;
+    --quote-border: #ff69b4;
+
+    --warning-border: #ff69b4;
+
+    --table-border-color: #3d0a22;
+    --table-header-bg: #1a0510;
+    --table-alternate-bg: #12030b;
+
+    --searchbar-border-color: #3d0a22;
+    --searchbar-bg: #16030d;
+    --searchbar-fg: #ffaad4;
+    --searchbar-shadow-color: rgba(0, 0, 0, 0.45);
+    --searchresults-header-fg: #ff9ecb;
+    --searchresults-border-color: #3d0a22;
+    --searchresults-li-bg: #12030b;
+    --search-mark-bg: #7a1042;
+
+    --color-scheme: dark;
+
+    --copy-button-filter: invert(45%) sepia(20%) saturate(600%) hue-rotate(290deg) brightness(95%) contrast(90%);
+    --copy-button-filter-hover: invert(60%) sepia(60%) saturate(900%) hue-rotate(295deg) brightness(105%) contrast(100%);
+
+    --footnote-highlight: #ff8ac2;
+
+    --overlay-bg: rgba(11, 2, 7, 0.55);
+
+    --blockquote-note-color: #ff8ac2;
+    --blockquote-tip-color: #ffb3da;
+    --blockquote-important-color: #ff69b4;
+    --blockquote-warning-color: #ffc2e0;
+    --blockquote-caution-color: #ff7ab8;
+
+    --sidebar-header-border-color: #7a1042;
+}
+
+.coal {
+    --bg: #0b0207;
+    --fg: #ffaad4;
+
+    --sidebar-bg: #12030b;
+    --sidebar-fg: #ff9ecb;
+    --sidebar-non-existant: #8a5570;
+    --sidebar-active: #ff69b4;
+    --sidebar-spacer: #3d0a22;
+
+    --scrollbar: #3d0a22;
+
+    --icons: #ff9ecb;
+    --icons-hover: #ffaad4;
+
+    --links: #ff8ac2;
+
+    --inline-code-color: #ffd1e8;
+
+    --theme-popup-bg: #16030d;
+    --theme-popup-border: #3d0a22;
+    --theme-hover: #1f0412;
+
+    --quote-bg: #16030d;
+    --quote-border: #ff69b4;
+
+    --warning-border: #ff69b4;
+
+    --table-border-color: #3d0a22;
+    --table-header-bg: #1a0510;
+    --table-alternate-bg: #12030b;
+
+    --searchbar-border-color: #3d0a22;
+    --searchbar-bg: #16030d;
+    --searchbar-fg: #ffaad4;
+    --searchbar-shadow-color: rgba(0, 0, 0, 0.45);
+    --searchresults-header-fg: #ff9ecb;
+    --searchresults-border-color: #3d0a22;
+    --searchresults-li-bg: #12030b;
+    --search-mark-bg: #7a1042;
+
+    --color-scheme: dark;
+
+    --copy-button-filter: invert(45%) sepia(20%) saturate(600%) hue-rotate(290deg) brightness(95%) contrast(90%);
+    --copy-button-filter-hover: invert(60%) sepia(60%) saturate(900%) hue-rotate(295deg) brightness(105%) contrast(100%);
+
+    --footnote-highlight: #ff8ac2;
+
+    --overlay-bg: rgba(11, 2, 7, 0.55);
+
+    --blockquote-note-color: #ff8ac2;
+    --blockquote-tip-color: #ffb3da;
+    --blockquote-important-color: #ff69b4;
+    --blockquote-warning-color: #ffc2e0;
+    --blockquote-caution-color: #ff7ab8;
+
+    --sidebar-header-border-color: #7a1042;
+}
+
+.light, html:not(.js) {
+    --bg: #0b0207;
+    --fg: #ffaad4;
+
+    --sidebar-bg: #12030b;
+    --sidebar-fg: #ff9ecb;
+    --sidebar-non-existant: #8a5570;
+    --sidebar-active: #ff69b4;
+    --sidebar-spacer: #3d0a22;
+
+    --scrollbar: #3d0a22;
+
+    --icons: #ff9ecb;
+    --icons-hover: #ffaad4;
+
+    --links: #ff8ac2;
+
+    --inline-code-color: #ffd1e8;
+
+    --theme-popup-bg: #16030d;
+    --theme-popup-border: #3d0a22;
+    --theme-hover: #1f0412;
+
+    --quote-bg: #16030d;
+    --quote-border: #ff69b4;
+
+    --warning-border: #ff69b4;
+
+    --table-border-color: #3d0a22;
+    --table-header-bg: #1a0510;
+    --table-alternate-bg: #12030b;
+
+    --searchbar-border-color: #3d0a22;
+    --searchbar-bg: #16030d;
+    --searchbar-fg: #ffaad4;
+    --searchbar-shadow-color: rgba(0, 0, 0, 0.45);
+    --searchresults-header-fg: #ff9ecb;
+    --searchresults-border-color: #3d0a22;
+    --searchresults-li-bg: #12030b;
+    --search-mark-bg: #7a1042;
+
+    --color-scheme: dark;
+
+    --copy-button-filter: invert(45%) sepia(20%) saturate(600%) hue-rotate(290deg) brightness(95%) contrast(90%);
+    --copy-button-filter-hover: invert(60%) sepia(60%) saturate(900%) hue-rotate(295deg) brightness(105%) contrast(100%);
+
+    --footnote-highlight: #ff8ac2;
+
+    --overlay-bg: rgba(11, 2, 7, 0.55);
+
+    --blockquote-note-color: #ff8ac2;
+    --blockquote-tip-color: #ffb3da;
+    --blockquote-important-color: #ff69b4;
+    --blockquote-warning-color: #ffc2e0;
+    --blockquote-caution-color: #ff7ab8;
+
+    --sidebar-header-border-color: #7a1042;
+}
+
+.navy {
+    --bg: #0b0207;
+    --fg: #ffaad4;
+
+    --sidebar-bg: #12030b;
+    --sidebar-fg: #ff9ecb;
+    --sidebar-non-existant: #8a5570;
+    --sidebar-active: #ff69b4;
+    --sidebar-spacer: #3d0a22;
+
+    --scrollbar: #3d0a22;
+
+    --icons: #ff9ecb;
+    --icons-hover: #ffaad4;
+
+    --links: #ff8ac2;
+
+    --inline-code-color: #ffd1e8;
+
+    --theme-popup-bg: #16030d;
+    --theme-popup-border: #3d0a22;
+    --theme-hover: #1f0412;
+
+    --quote-bg: #16030d;
+    --quote-border: #ff69b4;
+
+    --warning-border: #ff69b4;
+
+    --table-border-color: #3d0a22;
+    --table-header-bg: #1a0510;
+    --table-alternate-bg: #12030b;
+
+    --searchbar-border-color: #3d0a22;
+    --searchbar-bg: #16030d;
+    --searchbar-fg: #ffaad4;
+    --searchbar-shadow-color: rgba(0, 0, 0, 0.45);
+    --searchresults-header-fg: #ff9ecb;
+    --searchresults-border-color: #3d0a22;
+    --searchresults-li-bg: #12030b;
+    --search-mark-bg: #7a1042;
+
+    --color-scheme: dark;
+
+    --copy-button-filter: invert(45%) sepia(20%) saturate(600%) hue-rotate(290deg) brightness(95%) contrast(90%);
+    --copy-button-filter-hover: invert(60%) sepia(60%) saturate(900%) hue-rotate(295deg) brightness(105%) contrast(100%);
+
+    --footnote-highlight: #ff8ac2;
+
+    --overlay-bg: rgba(11, 2, 7, 0.55);
+
+    --blockquote-note-color: #ff8ac2;
+    --blockquote-tip-color: #ffb3da;
+    --blockquote-important-color: #ff69b4;
+    --blockquote-warning-color: #ffc2e0;
+    --blockquote-caution-color: #ff7ab8;
+
+    --sidebar-header-border-color: #7a1042;
+}
+
+.rust {
+    --bg: #0b0207;
+    --fg: #ffaad4;
+
+    --sidebar-bg: #12030b;
+    --sidebar-fg: #ff9ecb;
+    --sidebar-non-existant: #8a5570;
+    --sidebar-active: #ff69b4;
+    --sidebar-spacer: #3d0a22;
+
+    --scrollbar: #3d0a22;
+
+    --icons: #ff9ecb;
+    --icons-hover: #ffaad4;
+
+    --links: #ff8ac2;
+
+    --inline-code-color: #ffd1e8;
+
+    --theme-popup-bg: #16030d;
+    --theme-popup-border: #3d0a22;
+    --theme-hover: #1f0412;
+
+    --quote-bg: #16030d;
+    --quote-border: #ff69b4;
+
+    --warning-border: #ff69b4;
+
+    --table-border-color: #3d0a22;
+    --table-header-bg: #1a0510;
+    --table-alternate-bg: #12030b;
+
+    --searchbar-border-color: #3d0a22;
+    --searchbar-bg: #16030d;
+    --searchbar-fg: #ffaad4;
+    --searchbar-shadow-color: rgba(0, 0, 0, 0.45);
+    --searchresults-header-fg: #ff9ecb;
+    --searchresults-border-color: #3d0a22;
+    --searchresults-li-bg: #12030b;
+    --search-mark-bg: #7a1042;
+
+    --color-scheme: dark;
+
+    --copy-button-filter: invert(45%) sepia(20%) saturate(600%) hue-rotate(290deg) brightness(95%) contrast(90%);
+    --copy-button-filter-hover: invert(60%) sepia(60%) saturate(900%) hue-rotate(295deg) brightness(105%) contrast(100%);
+
+    --footnote-highlight: #ff8ac2;
+
+    --overlay-bg: rgba(11, 2, 7, 0.55);
+
+    --blockquote-note-color: #ff8ac2;
+    --blockquote-tip-color: #ffb3da;
+    --blockquote-important-color: #ff69b4;
+    --blockquote-warning-color: #ffc2e0;
+    --blockquote-caution-color: #ff7ab8;
+
+    --sidebar-header-border-color: #7a1042;
+}

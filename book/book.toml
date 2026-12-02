@@ -1,0 +1,16 @@
+[book]
+title = "Daddy Style Rust"
+authors = ["Nice Thoughts Ranch"]
+language = "en"
+src = "src"
+
+[output.html]
+theme = "theme"
+default-theme = "coal"
+preferred-dark-theme = "coal"
+mathjax-support = true
+git-repository-url = "https://github.com/NTRanch/ache"
+
+[output.html.fold]
+enable = true
+level = 1

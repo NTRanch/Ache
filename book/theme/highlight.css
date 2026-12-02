@@ -1,0 +1,65 @@
+/* Daddy Style syntax highlighting (highlight.js) — pink family only,
+   every colour verified >= 4.5:1 against the code background #1a0510. */
+
+.hljs {
+  color: #ffaad4;
+  background: transparent;
+}
+
+.hljs-comment,
+.hljs-quote {
+  color: #c77ba3;
+  font-style: italic;
+}
+
+.hljs-keyword,
+.hljs-selector-tag,
+.hljs-doctag,
+.hljs-template-tag {
+  color: #ff69b4;
+}
+
+.hljs-string,
+.hljs-regexp,
+.hljs-meta .hljs-string {
+  color: #ffc2e0;
+}
+
+.hljs-number,
+.hljs-literal {
+  color: #ff8ac2;
+}
+
+.hljs-title,
+.hljs-title.function_,
+.hljs-section {
+  color: #ffaddd;
+}
+
+.hljs-title.class_,
+.hljs-type,
+.hljs-built_in,
+.hljs-builtin-name {
+  color: #ff7ab8;
+}
+
+.hljs-attr,
+.hljs-attribute,
+.hljs-variable,
+.hljs-template-variable,
+.hljs-name {
+  color: #ffaad4;
+}
+
+.hljs-symbol,
+.hljs-bullet,
+.hljs-link,
+.hljs-selector-id,
+.hljs-selector-class {
+  color: #ff69b4;
+}
+
+.hljs-emphasis { font-style: italic; }
+.hljs-strong { font-weight: 700; }
+.hljs-addition { color: #ffc2e0; }
+.hljs-deletion { color: #ff5c8a; }
