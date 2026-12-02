@@ -108,15 +108,15 @@ pub struct Server {
     output_lock: Arc<Mutex<()>>,
     score: Mutex<Option<Arc<ScoreRun>>>,
     /// The `ache.rumble/v1` router (master-off unless configured on).
-    rumble: Mutex<rumble::Router>,
+    rumble: Arc<Mutex<rumble::Router>>,
     /// Devices the rumble mappings resolved to, cached so a tick never
     /// waits on a discovery scan twice; cleared by every stop path.
-    rumble_targets: Mutex<std::collections::BTreeMap<String, Device>>,
+    rumble_targets: Arc<Mutex<std::collections::BTreeMap<String, Device>>>,
     /// The `ache.game/v1` router (master-off unless configured on).
-    game: Mutex<game::Router>,
+    game: Arc<Mutex<game::Router>>,
     /// Devices the game mappings resolved to; same cache discipline
     /// as `rumble_targets`.
-    game_targets: Mutex<std::collections::BTreeMap<String, Device>>,
+    game_targets: Arc<Mutex<std::collections::BTreeMap<String, Device>>>,
     /// The TCode provider (KoiSync landing): disabled unless wired.
     tcode: Arc<TcodeProvider>,
     /// The XToys webhook provider (DESIGN §5.2): inert unless the
@@ -244,10 +244,10 @@ impl Server {
             state: Arc::new(Mutex::new(SafetyState::new())),
             output_lock: Arc::new(Mutex::new(())),
             score: Mutex::new(None),
-            rumble: Mutex::new(rumble),
-            rumble_targets: Mutex::new(std::collections::BTreeMap::new()),
-            game: Mutex::new(game),
-            game_targets: Mutex::new(std::collections::BTreeMap::new()),
+            rumble: Arc::new(Mutex::new(rumble)),
+            rumble_targets: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
+            game: Arc::new(Mutex::new(game)),
+            game_targets: Arc::new(Mutex::new(std::collections::BTreeMap::new())),
             tcode: Arc::new(TcodeProvider::disabled()),
             library: Mutex::new(
                 seed_library().expect("the seed library validates (session::tests gate it)"),
@@ -977,7 +977,12 @@ impl Server {
             let lovense = self.lovense.clone();
             let buttplug = self.buttplug.clone();
             let server_api = self.server_api.clone();
+            let tcode = self.tcode.clone();
             let xtoys = self.xtoys.clone();
+            let rumble = Arc::clone(&self.rumble);
+            let rumble_targets = Arc::clone(&self.rumble_targets);
+            let game = Arc::clone(&self.game);
+            let game_targets = Arc::clone(&self.game_targets);
             // One independently waiting stream per device. Only sends are
             // serialized; no stream owns the lock during its duration.
             let spawned = std::thread::Builder::new()
@@ -1005,7 +1010,9 @@ impl Server {
                                 let _ = lovense.zero();
                                 let _ = buttplug.zero();
                                 let _ = server_api.zero();
+                                let _ = tcode.zero();
                                 let _ = xtoys.zero();
+                                drain_input_routers(&rumble, &rumble_targets, &game, &game_targets);
                                 return;
                             }
                         }
@@ -1042,9 +1049,12 @@ impl Server {
                         let _ = lovense.zero();
                         let _ = buttplug.zero();
                         let _ = server_api.zero();
+                        let _ = tcode.zero();
                         let _ = xtoys.zero();
+                        drain_input_routers(&rumble, &rumble_targets, &game, &game_targets);
                         return;
                     }
+                    drain_input_routers(&rumble, &rumble_targets, &game, &game_targets);
                     let mut remaining = run.remaining.lock().unwrap();
                     *remaining -= 1;
                     if *remaining == 0 {
@@ -1274,6 +1284,10 @@ impl Server {
             server_api: Arc::clone(&self.server_api),
             tcode: Arc::clone(&self.tcode),
             xtoys: Arc::clone(&self.xtoys),
+            rumble: Arc::clone(&self.rumble),
+            rumble_targets: Arc::clone(&self.rumble_targets),
+            game: Arc::clone(&self.game),
+            game_targets: Arc::clone(&self.game_targets),
         };
         if let Err(error) = std::thread::Builder::new()
             .name("ache-program".into())
@@ -1392,14 +1406,7 @@ impl Server {
     /// must send again (and the master be re-armed) before anything
     /// moves.
     fn reset_rumble(&self) {
-        self.rumble
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .reset();
-        self.rumble_targets
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clear();
+        reset_rumble_state(&self.rumble, &self.rumble_targets);
     }
 
     /// Accept one `ache.rumble/v1` event line at receive time
@@ -1420,15 +1427,17 @@ impl Server {
     /// before its provider sees it. A deny sends nothing. Returns one
     /// report entry per emission.
     pub fn rumble_tick(&self, now_ms: u64) -> Result<Vec<Value>, AcheError> {
-        let outputs = self
-            .rumble
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .tick(now_ms)
-            .map_err(|refusal| refusal.to_error())?;
+        let (epoch, outputs) = {
+            let mut router = self
+                .rumble
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let outputs = router.tick(now_ms).map_err(|refusal| refusal.to_error())?;
+            (router.epoch(), outputs)
+        };
         let mut report = Vec::with_capacity(outputs.len());
         for output in outputs {
-            let (entry, dropped) = self.rumble_emit(&output);
+            let (entry, dropped) = self.rumble_emit(&output, epoch);
             report.push(entry);
             if dropped {
                 // A failed send is a session drop: stop this tick.
@@ -1457,7 +1466,7 @@ impl Server {
 
     /// Gate and send one rumble emission. Returns the report entry and
     /// whether the send failed (a session drop).
-    fn rumble_emit(&self, output: &rumble::RumbleOutput) -> (Value, bool) {
+    fn rumble_emit(&self, output: &rumble::RumbleOutput, epoch: u64) -> (Value, bool) {
         let denied = |error: AcheError| {
             json!({
                 "device": output.device,
@@ -1472,6 +1481,19 @@ impl Server {
             Err(error) => return (denied(error), false),
         };
         let _output = self.output_lock.lock().unwrap();
+        if self
+            .rumble
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .epoch()
+            != epoch
+        {
+            let error = AcheError::new(
+                ErrorCode::RequestInvalid,
+                "stale_proposal: this rumble proposal was extracted before a stop and is no longer current",
+            );
+            return (denied(error), false);
+        }
         if self.score_running() {
             let error = AcheError::new(
                 ErrorCode::RequestInvalid,
@@ -1520,14 +1542,7 @@ impl Server {
     /// for rumble: after a stop, a game must send again (and the
     /// master be re-armed) before anything moves.
     fn reset_game(&self) {
-        self.game
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .reset();
-        self.game_targets
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .clear();
+        reset_game_state(&self.game, &self.game_targets);
     }
 
     /// Accept one `ache.game/v1` event line at receive time `now_ms`,
@@ -1546,15 +1561,17 @@ impl Server {
     /// every emission passes the same `decide_plan` gate as any tool
     /// output before its provider sees it. A deny sends nothing.
     pub fn game_tick(&self, now_ms: u64) -> Result<Vec<Value>, AcheError> {
-        let outputs = self
-            .game
-            .lock()
-            .unwrap_or_else(|poison| poison.into_inner())
-            .tick(now_ms)
-            .map_err(|refusal| refusal.to_error())?;
+        let (epoch, outputs) = {
+            let mut router = self
+                .game
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner());
+            let outputs = router.tick(now_ms).map_err(|refusal| refusal.to_error())?;
+            (router.epoch(), outputs)
+        };
         let mut report = Vec::with_capacity(outputs.len());
         for output in outputs {
-            let (entry, dropped) = self.game_emit(&output);
+            let (entry, dropped) = self.game_emit(&output, epoch);
             report.push(entry);
             if dropped {
                 break;
@@ -1583,7 +1600,7 @@ impl Server {
     /// Gate and send one game emission. Returns the report entry and
     /// whether the send failed (a session drop). A twin of
     /// `rumble_emit`: the gate path is identical by construction.
-    fn game_emit(&self, output: &game::GameOutput) -> (Value, bool) {
+    fn game_emit(&self, output: &game::GameOutput, epoch: u64) -> (Value, bool) {
         let denied = |error: AcheError| {
             json!({
                 "device": output.device,
@@ -1598,6 +1615,19 @@ impl Server {
             Err(error) => return (denied(error), false),
         };
         let _output = self.output_lock.lock().unwrap();
+        if self
+            .game
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .epoch()
+            != epoch
+        {
+            let error = AcheError::new(
+                ErrorCode::RequestInvalid,
+                "stale_proposal: this game proposal was extracted before a stop and is no longer current",
+            );
+            return (denied(error), false);
+        }
         if self.score_running() {
             let error = AcheError::new(
                 ErrorCode::RequestInvalid,
@@ -1655,6 +1685,50 @@ impl Server {
     }
 }
 
+/// Forget the held rumble state and drop its resolved-target cache:
+/// the router half of every stop path, shared by the `Server` method
+/// and the score/program workers, which cannot borrow `&self`.
+/// Poison-tolerant, matching every other lock on these routers.
+fn reset_rumble_state(
+    rumble: &Mutex<rumble::Router>,
+    targets: &Mutex<std::collections::BTreeMap<String, Device>>,
+) {
+    rumble
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .reset();
+    targets
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clear();
+}
+
+/// The game twin of [`reset_rumble_state`].
+fn reset_game_state(
+    game: &Mutex<game::Router>,
+    targets: &Mutex<std::collections::BTreeMap<String, Device>>,
+) {
+    game.lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .reset();
+    targets
+        .lock()
+        .unwrap_or_else(|poison| poison.into_inner())
+        .clear();
+}
+
+/// Every worker teardown drains both input routers: held game or
+/// rumble state must never survive a teardown into the next arm.
+fn drain_input_routers(
+    rumble: &Mutex<rumble::Router>,
+    rumble_targets: &Mutex<std::collections::BTreeMap<String, Device>>,
+    game: &Mutex<game::Router>,
+    game_targets: &Mutex<std::collections::BTreeMap<String, Device>>,
+) {
+    reset_rumble_state(rumble, rumble_targets);
+    reset_game_state(game, game_targets);
+}
+
 /// The live executor of one program. It walks the pure `SessionRun` on
 /// the wall clock (deadline-based, so it does not drift), and for every
 /// proposal takes the output lock, re-reads the safety state, passes
@@ -1671,6 +1745,10 @@ struct ProgramWorker {
     server_api: Arc<dyn DeviceProvider>,
     tcode: Arc<TcodeProvider>,
     xtoys: Arc<dyn DeviceProvider>,
+    rumble: Arc<Mutex<rumble::Router>>,
+    rumble_targets: Arc<Mutex<std::collections::BTreeMap<String, Device>>>,
+    game: Arc<Mutex<game::Router>>,
+    game_targets: Arc<Mutex<std::collections::BTreeMap<String, Device>>>,
 }
 
 enum Halt {
@@ -1683,6 +1761,17 @@ enum Halt {
 impl ProgramWorker {
     fn cancelled(&self) -> bool {
         *self.run.cancelled.lock().unwrap()
+    }
+
+    /// Drain both input routers, as every stop path does: a program
+    /// ending must not leave held game/rumble state for the next arm.
+    fn reset_input_routers(&self) {
+        drain_input_routers(
+            &self.rumble,
+            &self.rumble_targets,
+            &self.game,
+            &self.game_targets,
+        );
     }
 
     fn zero_all(&self) -> bool {
@@ -1780,7 +1869,9 @@ impl ProgramWorker {
             Halt::Finished(reason) => {
                 let _output = self.output_lock.lock().unwrap();
                 if !self.cancelled() {
-                    if self.zero_all() {
+                    let zero_failed = self.zero_all();
+                    self.reset_input_routers();
+                    if zero_failed {
                         self.state.lock().unwrap().on_session_drop();
                     } else {
                         self.state
@@ -1794,6 +1885,7 @@ impl ProgramWorker {
             Halt::Denied(error) => {
                 let _output = self.output_lock.lock().unwrap();
                 self.zero_all();
+                self.reset_input_routers();
                 self.state
                     .lock()
                     .unwrap()
@@ -1804,6 +1896,7 @@ impl ProgramWorker {
                 let _output = self.output_lock.lock().unwrap();
                 self.state.lock().unwrap().on_session_drop();
                 self.zero_all();
+                self.reset_input_routers();
                 format!("session_drop: {}", error.message)
             }
         };
@@ -5761,8 +5854,13 @@ mod game_tests {
     #[test]
     fn game_events_reach_the_device_only_through_the_gate_at_the_tick() {
         let (server, executed) = armed_rig(100);
+        // Fail-closed threshold: a fresh below-threshold reading
+        // stands before the mapped target may move at all.
         server
-            .game_ingest(&line("pulse", "hit", 0.5, 1), 0)
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line("pulse", "hit", 0.5, 2), 0)
             .unwrap();
         assert!(executed.lock().unwrap().is_empty(), "ingest never sends");
         let report = server.game_tick(0).unwrap();
@@ -5787,11 +5885,14 @@ mod game_tests {
     fn threshold_stop_zeroes_the_mapped_output_through_the_gate() {
         let (server, executed) = armed_rig(100);
         server
-            .game_ingest(&line("set", "scene.intensity", 1.0, 1), 0)
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 2), 0)
             .unwrap();
         assert_eq!(server.game_tick(0).unwrap().len(), 1);
         server
-            .game_ingest(&line("threshold_stop", "arousal", 0.95, 2), 50)
+            .game_ingest(&line("threshold_stop", "arousal", 0.95, 3), 50)
             .unwrap();
         let report = server.game_tick(100).unwrap();
         assert_eq!(report.len(), 1);
@@ -5823,7 +5924,10 @@ mod game_tests {
         });
         server.arm().unwrap();
         server
-            .game_ingest(&line("set", "scene.intensity", 1.0, 1), 0)
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 2), 0)
             .unwrap();
         let report = server.game_tick(0).unwrap();
         assert_eq!(report.len(), 1);
@@ -5840,10 +5944,13 @@ mod game_tests {
             ..Config::default()
         });
         server
-            .game_ingest(&line("pulse", "hit", 1.0, 1), 0)
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
             .unwrap();
         server
-            .game_ingest(&line("set", "scene.intensity", 1.0, 2), 0)
+            .game_ingest(&line("pulse", "hit", 1.0, 2), 0)
+            .unwrap();
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 3), 0)
             .unwrap();
         let report = server.game_tick(0).unwrap();
         // Both events land on one (device, function) and combine by
@@ -5883,7 +5990,10 @@ mod game_tests {
     fn stop_forgets_held_game_state_and_rearm_does_not_resume_it() {
         let (server, executed) = armed_rig(100);
         server
-            .game_ingest(&line("set", "scene.intensity", 1.0, 1), 0)
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 2), 0)
             .unwrap();
         assert_eq!(server.game_tick(0).unwrap().len(), 1);
         server.stop().unwrap();
@@ -5891,5 +6001,144 @@ mod game_tests {
         assert!(server.game_tick(100).unwrap().is_empty());
         assert!(server.game_tick(500).unwrap().is_empty());
         assert_eq!(executed.lock().unwrap().len(), 1);
+    }
+
+    // --- wave-2 review regressions --------------------------------------
+
+    fn wait_until(what: &str, mut done: impl FnMut() -> bool) {
+        let start = std::time::Instant::now();
+        while !done() {
+            assert!(
+                start.elapsed() < std::time::Duration::from_secs(15),
+                "timed out waiting for {what}"
+            );
+            std::thread::sleep(std::time::Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn proposal_extracted_before_a_stop_cannot_emit_after_rearm() {
+        // F-1: the tick extracts a proposal; a stop lands before the
+        // emission takes the output lock; the operator re-arms. The
+        // gate's fresh snapshot now says "armed" — but the proposal
+        // predates the stop and must not emit.
+        let (server, executed) = armed_rig(100);
+        server
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 2), 0)
+            .unwrap();
+        let (epoch, outputs) = {
+            let mut router = server.game.lock().unwrap();
+            let outputs = router.tick(0).unwrap();
+            (router.epoch(), outputs)
+        };
+        assert_eq!(outputs.len(), 1);
+        server.stop().unwrap();
+        server.arm().unwrap();
+        let (entry, _dropped) = server.game_emit(&outputs[0], epoch);
+        assert_eq!(
+            entry["gate"]["decision"], "deny",
+            "a pre-stop proposal must be refused after re-arm: {entry}"
+        );
+        assert!(
+            executed.lock().unwrap().is_empty(),
+            "nothing may reach the device"
+        );
+    }
+
+    #[test]
+    fn game_output_does_not_feed_the_watchdog() {
+        // F-4: the operator has been silent past the watchdog window.
+        // A game emission succeeding in the meantime is the game
+        // renewing its own output — it must not reset the operator
+        // silence clock, so the watchdog still trips.
+        let (server, executed) = armed_rig(100);
+        server.lock_state().backdate_activity(6);
+        server
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 2), 0)
+            .unwrap();
+        assert_eq!(server.game_tick(0).unwrap().len(), 1);
+        assert_eq!(executed.lock().unwrap().len(), 1);
+        assert!(
+            server.trip_watchdog(),
+            "game output is not operator activity; the watchdog must trip"
+        );
+        assert_eq!(server.status()["watchdog_trips"], 1);
+    }
+
+    #[test]
+    fn program_completion_forgets_held_game_state() {
+        // F-2: a program runs to completion — its worker teardown
+        // zeroes the providers and disarms, and must also drain the
+        // input routers. Held game state must not go live again on
+        // the next arm.
+        let (server, executed) = armed_rig(100);
+        server
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 2), 0)
+            .unwrap();
+        let pattern = json!({"format": "ache.pattern/v1", "id": "wave2probe", "function": "Generic",
+            "sections": [{"blocks": [
+                {"kind": "linear", "bottom": 0, "top": 100, "duration_ms": 100},
+                {"kind": "sine", "bottom": 20, "top": 80, "duration_ms": 100, "speed": 2.0}
+            ]}], "loop": "once"});
+        server
+            .program_load("pattern", &pattern, None, None)
+            .unwrap();
+        let session = json!({"format": "ache.session/v1", "id": "wave2probe-session", "duration_ms": 200,
+            "bindings": [{"id": "m", "device": "buttplug:1", "function": "Vibrate",
+            "source": {"pattern": "wave2probe"}}]});
+        server
+            .program_load("session", &session, None, None)
+            .unwrap();
+        server
+            .program_run(Some("wave2probe-session"), None, None, None, None)
+            .unwrap();
+        wait_until("program completion disarms", || {
+            !server.lock_state().armed()
+        });
+        let before = executed.lock().unwrap().len();
+        server.arm().unwrap();
+        assert!(
+            server.game_tick(100).unwrap().is_empty(),
+            "held game state survived the program teardown"
+        );
+        assert_eq!(executed.lock().unwrap().len(), before);
+    }
+
+    #[test]
+    fn score_completion_forgets_held_game_state() {
+        // F-2, the score worker's completion branch: same obligation.
+        let (server, executed) = armed_rig(100);
+        server
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 2), 0)
+            .unwrap();
+        let parts = [ScorePart {
+            device: "buttplug:1".into(),
+            segments: vec![crate::decide::ScoreSegment {
+                action: "Vibrate".into(),
+                level: 5,
+                duration: 1,
+            }],
+        }];
+        server.start_score(&parts).unwrap();
+        wait_until("score completion disarms", || !server.lock_state().armed());
+        let before = executed.lock().unwrap().len();
+        server.arm().unwrap();
+        assert!(
+            server.game_tick(100).unwrap().is_empty(),
+            "held game state survived the score teardown"
+        );
+        assert_eq!(executed.lock().unwrap().len(), before);
     }
 }

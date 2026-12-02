@@ -272,6 +272,9 @@ pub struct Router {
     held: BTreeMap<String, Held>,
     emitted: BTreeMap<(String, String), Emitted>,
     last_tick_ms: Option<u64>,
+    /// Proposal generation: bumped by every `reset`, so a proposal
+    /// extracted before a stop is distinguishable from a fresh one.
+    epoch: u64,
 }
 
 fn to_milli(motor: Motor, value: f64) -> Result<u32, Refusal> {
@@ -297,6 +300,7 @@ impl Router {
             held: BTreeMap::new(),
             emitted: BTreeMap::new(),
             last_tick_ms: None,
+            epoch: 0,
         }
     }
 
@@ -414,11 +418,20 @@ impl Router {
         Ok(outputs)
     }
 
+    /// The current proposal generation; see `game::Router::epoch`
+    /// for the binding discipline (identical by construction).
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     /// Forget everything held and emitted: the stop / disarm / drop
     /// path. A source must send again before anything is emitted.
+    /// Advances the proposal epoch, so any proposal extracted before
+    /// this stop can never emit after it.
     pub fn reset(&mut self) {
         self.held.clear();
         self.emitted.clear();
+        self.epoch = self.epoch.wrapping_add(1);
     }
 }
 
@@ -748,6 +761,16 @@ mod tests {
             RumbleEvent::parse(&long).unwrap_err().name(),
             "malformed_event"
         );
+    }
+
+    #[test]
+    fn reset_bumps_the_proposal_epoch() {
+        // F-1 twin: the rumble router carries the same epoch binding
+        // as the game router.
+        let mut router = Router::new(config());
+        let epoch = router.epoch();
+        router.reset();
+        assert!(router.epoch() > epoch);
     }
 
     #[test]

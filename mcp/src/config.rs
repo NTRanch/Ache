@@ -1125,6 +1125,21 @@ fn validate_game(section: RawGame) -> Result<GameConfig> {
                 }
             },
         };
+        if kind == game::Kind::ThresholdStop {
+            let ceiling = sources
+                .iter()
+                .find(|source| source.id == raw.source)
+                .map_or(game::CEILING_PERCENT_MAX, |source| source.ceiling_percent);
+            if threshold_percent > ceiling {
+                return invalid(
+                    "game.map.threshold_percent",
+                    format!(
+                        "threshold {threshold_percent} can never be reached: source `{}` is capped at {ceiling}% and its readings are refused above the cap",
+                        raw.source
+                    ),
+                );
+            }
+        }
         let mapping = game::Mapping {
             source: raw.source,
             event: raw.event,
@@ -1758,7 +1773,7 @@ event = "arousal"
 kind = "threshold_stop"
 device = "buttplug:1"
 function = "Vibrate"
-threshold_percent = 85
+threshold_percent = 75
 "#;
 
     fn refused_field(text: &str) -> String {
@@ -1790,7 +1805,7 @@ threshold_percent = 85
         // Defaults: max_strength 20, threshold_percent 100.
         assert_eq!(config.game.mappings[1].max_strength, 20);
         assert_eq!(config.game.mappings[0].threshold_percent, 100);
-        assert_eq!(config.game.mappings[2].threshold_percent, 85);
+        assert_eq!(config.game.mappings[2].threshold_percent, 75);
     }
 
     #[test]
@@ -1806,8 +1821,18 @@ threshold_percent = 85
         assert!(refused_field(&bad_source).contains("game.map.source"));
         let bad_strength = GOOD.replace("max_strength = 12", "max_strength = 21");
         assert!(refused_field(&bad_strength).contains("game.map.max_strength"));
-        let bad_threshold = GOOD.replace("threshold_percent = 85", "threshold_percent = 101");
+        let bad_threshold = GOOD.replace("threshold_percent = 75", "threshold_percent = 101");
         assert!(refused_field(&bad_threshold).contains("game.map.threshold_percent"));
+    }
+
+    #[test]
+    fn game_threshold_above_the_source_ceiling_is_refused() {
+        // F-3: GOOD's source is capped at 80%, so its readings can
+        // never reach a 90% threshold — the interlock would validate
+        // clean and never trip. (GOOD's own 75% threshold is
+        // reachable and stays accepted.)
+        let text = GOOD.replace("threshold_percent = 75", "threshold_percent = 90");
+        assert!(refused_field(&text).contains("game.map.threshold_percent"));
     }
 
     #[test]

@@ -109,8 +109,8 @@ The game-integration surface, built from the 2026-12-01 census of
 the Lovense interactive-gaming catalogue. A pre-registered game
 streams named events — `pulse` (a one-shot trigger), `set` (a held
 state level), `position` (a 0..1 position for linear/rotary
-functions), `threshold_stop` (a state reading that forces its
-mapped outputs to zero while it holds at or above a set point) —
+functions), `threshold_stop` (a state reading whose mapped outputs are held
+at zero until a fresh reading below a set point stands) —
 and the router turns them into ordinary function intents that pass
 the same `decide()` gate at the session tick, on every provider
 (Lovense local, Buttplug, Server API, TCode, XToys). Sources and
@@ -126,9 +126,12 @@ the census patterns ship in `examples/game-profiles/`.
 
 Fixed behaviour, not options: a held channel silent for more than
 500 ms decays to zero; a threshold reading is forgotten on the
-same silence; each emitted output is a bounded 1-second function,
-refreshed while it holds; an event above its source's registered
-ceiling is refused by name (`over_ceiling`), never clamped.
+same silence; the threshold interlock is fail-closed — no reading,
+a stale reading, or a refused reading leaves the mapped output at
+zero, and only a fresh reading below the set point clears it; each
+emitted output is a bounded 1-second function, refreshed while it
+holds; an event above its source's registered ceiling is refused
+by name (`over_ceiling`), never clamped.
 
 ### `[[game.source]]` — one registered source (at most 16)
 
@@ -153,7 +156,7 @@ RAID pattern) is expressed.
 | `device` | string | *(required)* | The unified device id to drive (e.g. `"buttplug:0"`), 1..=128 bytes, no control characters. |
 | `function` | string | *(required)* | One of `Vibrate`, `Rotate`, `Oscillate`, `Suction`, `Thrusting`, `Fingering`, `Pump`, `Stroke`, `Depth`. Position functions are driven by `position` events inside the mapping's travel window. |
 | `max_strength` | integer | `20` | The strongest output this mapping may emit, 0..=20 on the unified scale (for `Stroke`/`Depth`, the travel window on that scale). Several mappings landing on one (device, function) combine by maximum. |
-| `threshold_percent` | integer | `100` | `threshold_stop` mappings only: the reading, 0..=100 percent, at or above which the mapped output is forced to zero. |
+| `threshold_percent` | integer | `100` | `threshold_stop` mappings only: the reading, 0..=100 percent, at or above which the mapped output is forced to zero. Must not exceed the mapping source's `ceiling_percent` — a threshold the source's readings can never reach is refused at load. |
 
 ## `[tcode]` — the TCode multi-axis provider
 

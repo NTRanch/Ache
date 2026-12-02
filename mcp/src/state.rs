@@ -99,11 +99,13 @@ impl SafetyState {
         self.note_activity();
     }
 
-    /// Output reached the wire: it is now active, and the call that
-    /// started it is the latest sign of life.
+    /// Output reached the wire: it is now active. A send is NOT a
+    /// sign of operator life — the watchdog measures operator
+    /// activity only, so this deliberately does not refresh the
+    /// activity clock: renewing output must never feed the
+    /// dead-man's switch during operator silence.
     pub fn mark_output_started(&mut self) {
         self.output_active = true;
-        self.note_activity();
     }
 
     /// Zero the local output state and latch the master off. Shared by
@@ -215,6 +217,23 @@ mod tests {
         state.note_activity();
         assert!(!state.watchdog_expired(5));
         assert!(state.output_active());
+    }
+
+    #[test]
+    fn output_starting_does_not_feed_the_watchdog() {
+        // F-4: the watchdog measures OPERATOR activity. Output
+        // starting — e.g. an autonomous surface's successful send —
+        // is not a sign of operator life and must not reset the
+        // silence clock.
+        let mut state = SafetyState::new();
+        state.arm();
+        state.backdate_activity(6);
+        state.mark_output_started();
+        assert!(state.output_active());
+        assert!(
+            state.watchdog_expired(5),
+            "a send is not a sign of operator life"
+        );
     }
 
     #[test]

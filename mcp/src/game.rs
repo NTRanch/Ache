@@ -19,9 +19,12 @@
 //!   named channel carries a 0..1 position, mapped onto a function's
 //!   scale inside a bounded travel window. Here: `position`.
 //! - **Threshold stop** (vamX Automatic Edging: stop when a state
-//!   channel — heart rate — passes a set point): while a named
-//!   channel's reading is at or above its mapped threshold, the
-//!   mapped outputs are forced to zero. Here: `threshold_stop`.
+//!   channel — heart rate — passes a set point): the mapped outputs
+//!   are forced to zero UNLESS a fresh reading below the mapped
+//!   threshold stands. The interlock is fail-closed: no reading, a
+//!   stale reading, or a refused reading asserts nothing, so the
+//!   output stays stopped until the channel affirmatively reports
+//!   it is below the set point. Here: `threshold_stop`.
 //!
 //! Per-act/per-zone routing (Karryn's Prison's RAID filtering) is not
 //! a code path: it is which mappings exist. A mapping the operator
@@ -314,6 +317,9 @@ pub struct Router {
     last_t_ms: BTreeMap<String, u64>,
     emitted: BTreeMap<TargetKey, Emitted>,
     last_tick_ms: Option<u64>,
+    /// Proposal generation: bumped by every `reset`, so a proposal
+    /// extracted before a stop is distinguishable from a fresh one.
+    epoch: u64,
 }
 
 fn to_milli(value: f64) -> Result<u32, Refusal> {
@@ -340,6 +346,7 @@ impl Router {
             last_t_ms: BTreeMap::new(),
             emitted: BTreeMap::new(),
             last_tick_ms: None,
+            epoch: 0,
         }
     }
 
@@ -370,7 +377,11 @@ impl Router {
         };
         let value_milli = to_milli(event.value)?;
         let ceiling_milli = u32::from(source.ceiling_percent) * 10;
-        if value_milli > ceiling_milli {
+        // Admission compares the UNROUNDED value against the source
+        // ceiling: comparing the rounded milli value would soften a
+        // sub-100% ceiling by under one milli-step (0.5004 against a
+        // 50% ceiling rounds to exactly 500 and used to be admitted).
+        if event.value > f64::from(source.ceiling_percent) / 100.0 {
             return Err(Refusal::OverCeiling {
                 source: source.id.clone(),
                 value_milli,
@@ -462,18 +473,21 @@ impl Router {
             }
         }
         self.pending.clear();
-        // Threshold suppression overrides every other drive on the
-        // mapped target while the reading holds at or above the set
-        // point (the Automatic Edging shape).
+        // Threshold suppression is FAIL-CLOSED (the Automatic Edging
+        // shape, hardened): a threshold-mapped target is forced to
+        // zero unless a fresh reading BELOW the set point stands for
+        // its channel. Readings still present here are fresh by the
+        // retain above; absence, staleness, and refused readings
+        // assert nothing and leave the target stopped.
         for mapping in &self.config.mappings {
             if mapping.kind != Kind::ThresholdStop {
                 continue;
             }
             let key = (mapping.source.clone(), mapping.event.clone());
-            let tripped = self.readings.get(&key).is_some_and(|channel| {
-                channel.value_milli >= u32::from(mapping.threshold_percent) * 10
+            let cleared = self.readings.get(&key).is_some_and(|channel| {
+                channel.value_milli < u32::from(mapping.threshold_percent) * 10
             });
-            if tripped {
+            if !cleared {
                 wanted.insert((mapping.device.clone(), mapping.function.clone()), 0);
             }
         }
@@ -506,13 +520,23 @@ impl Router {
         Ok(outputs)
     }
 
+    /// The current proposal generation. A tick's proposals are
+    /// stamped with the epoch they were extracted under; `reset`
+    /// advances it, and the server refuses to emit a proposal whose
+    /// stamp no longer matches.
+    pub fn epoch(&self) -> u64 {
+        self.epoch
+    }
+
     /// Forget everything held, pending, read, and emitted: the stop
-    /// / disarm / drop path.
+    /// / disarm / drop path. Advances the proposal epoch, so any
+    /// proposal extracted before this stop can never emit after it.
     pub fn reset(&mut self) {
         self.held.clear();
         self.pending.clear();
         self.readings.clear();
         self.emitted.clear();
+        self.epoch = self.epoch.wrapping_add(1);
     }
 }
 
@@ -679,7 +703,12 @@ mod tests {
     #[test]
     fn pulse_fires_once_at_the_next_tick() {
         let mut router = Router::new(config());
-        router.ingest(&event("pulse", "hit", 0.5, 1), 0).unwrap();
+        // Fail-closed threshold: a fresh below-threshold reading
+        // stands before the mapped target may move at all.
+        router
+            .ingest(&event("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        router.ingest(&event("pulse", "hit", 0.5, 2), 0).unwrap();
         assert_eq!(
             router.tick(0).unwrap(),
             vec![out("buttplug:1", "Vibrate", 10)]
@@ -690,7 +719,7 @@ mod tests {
             vec![out("buttplug:1", "Vibrate", 0)]
         );
         // A fresh pulse at the same strength fires again.
-        router.ingest(&event("pulse", "hit", 0.5, 2), 150).unwrap();
+        router.ingest(&event("pulse", "hit", 0.5, 3), 150).unwrap();
         assert_eq!(
             router.tick(200).unwrap(),
             vec![out("buttplug:1", "Vibrate", 10)]
@@ -701,7 +730,10 @@ mod tests {
     fn set_holds_then_decays_after_silence() {
         let mut router = Router::new(config());
         router
-            .ingest(&event("set", "scene.intensity", 1.0, 1), 0)
+            .ingest(&event("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        router
+            .ingest(&event("set", "scene.intensity", 1.0, 2), 0)
             .unwrap();
         assert_eq!(
             router.tick(0).unwrap(),
@@ -739,12 +771,16 @@ mod tests {
         router
             .ingest(&event("set", "scene.intensity", 1.0, 1), 0)
             .unwrap();
+        // A fresh reading below the set point clears the interlock.
+        router
+            .ingest(&event("threshold_stop", "arousal", 0.5, 2), 0)
+            .unwrap();
         assert_eq!(
             router.tick(0).unwrap(),
             vec![out("buttplug:1", "Vibrate", 10)]
         );
         router
-            .ingest(&event("threshold_stop", "arousal", 0.95, 2), 50)
+            .ingest(&event("threshold_stop", "arousal", 0.95, 3), 50)
             .unwrap();
         assert_eq!(
             router.tick(100).unwrap(),
@@ -752,15 +788,15 @@ mod tests {
         );
         // Still above the set point, still fed: stays zero.
         router
-            .ingest(&event("threshold_stop", "arousal", 0.99, 3), 150)
+            .ingest(&event("threshold_stop", "arousal", 0.99, 4), 150)
             .unwrap();
         router
-            .ingest(&event("set", "scene.intensity", 1.0, 4), 150)
+            .ingest(&event("set", "scene.intensity", 1.0, 5), 150)
             .unwrap();
         assert!(router.tick(200).unwrap().is_empty());
         // Reading falls: the held scene level resumes.
         router
-            .ingest(&event("threshold_stop", "arousal", 0.5, 5), 250)
+            .ingest(&event("threshold_stop", "arousal", 0.5, 6), 250)
             .unwrap();
         assert_eq!(
             router.tick(300).unwrap(),
@@ -795,14 +831,17 @@ mod tests {
         cfg.sources[0].ceiling_percent = 60;
         let mut router = Router::new(cfg);
         router
-            .ingest(&event("set", "scene.intensity", 0.6, 1), 0)
+            .ingest(&event("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        router
+            .ingest(&event("set", "scene.intensity", 0.6, 2), 0)
             .unwrap();
         assert_eq!(
             router.tick(0).unwrap(),
             vec![out("buttplug:1", "Vibrate", 6)]
         );
         let refusal = router
-            .ingest(&event("pulse", "hit", 0.61, 2), 300)
+            .ingest(&event("pulse", "hit", 0.61, 3), 300)
             .unwrap_err();
         assert_eq!(refusal.name(), "over_ceiling");
         assert!(refusal.to_error().message.contains("over_ceiling"));
@@ -878,6 +917,66 @@ mod tests {
                 "line {line:?}"
             );
         }
+    }
+
+    // --- wave-2 review regressions ------------------------------------
+
+    #[test]
+    fn source_ceiling_compares_the_unrounded_value() {
+        // F-5: 0.5004 rounds to 500 milli — at a 50% source ceiling
+        // the rounded comparison admits it, but the value itself is
+        // above the ceiling and admission must refuse it.
+        let mut cfg = config();
+        cfg.sources[0].ceiling_percent = 50;
+        let mut router = Router::new(cfg);
+        assert_eq!(
+            router
+                .ingest(&event("pulse", "hit", 0.5004, 1), 0)
+                .unwrap_err()
+                .name(),
+            "over_ceiling"
+        );
+        // Exactly at the ceiling still admits.
+        router.ingest(&event("pulse", "hit", 0.5, 2), 0).unwrap();
+    }
+
+    #[test]
+    fn threshold_stop_is_fail_closed_on_absence_and_silence() {
+        // F-3: with a threshold_stop mapping on the target, output
+        // flows only while a fresh accepted reading below the
+        // threshold stands. No reading at all: inhibited.
+        let mut router = Router::new(config());
+        router
+            .ingest(&event("set", "scene.intensity", 1.0, 1), 0)
+            .unwrap();
+        assert!(router.tick(0).unwrap().is_empty());
+        // A fresh low reading clears the interlock.
+        router
+            .ingest(&event("threshold_stop", "arousal", 0.5, 2), 10)
+            .unwrap();
+        assert_eq!(
+            router.tick(100).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 10)]
+        );
+        // The reading goes silent: suppression returns even though no
+        // high reading ever arrived after the low one.
+        router
+            .ingest(&event("set", "scene.intensity", 1.0, 3), 550)
+            .unwrap();
+        assert_eq!(
+            router.tick(600).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 0)]
+        );
+    }
+
+    #[test]
+    fn reset_bumps_the_proposal_epoch() {
+        // F-1: a stop (reset) must invalidate everything extracted
+        // before it; the epoch is the binding.
+        let mut router = Router::new(config());
+        let epoch = router.epoch();
+        router.reset();
+        assert!(router.epoch() > epoch);
     }
 
     #[test]
