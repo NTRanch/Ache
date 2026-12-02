@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="docs/ache-header.png" alt="ache — unified haptics" width="720">
+  <img src="docs/ache-header.png" alt="Ache" width="720">
 </p>
 
-# ache — unified haptics, by Nice Thoughts Ranch
+# Ache
 [![crates.io](https://img.shields.io/crates/v/ache.svg)](https://crates.io/crates/ache)
 [![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.NTRanch%2Fache-1.2.0-blue)](https://registry.modelcontextprotocol.io/v0/servers/io.github.NTRanch%2Fache/versions/latest)
 
