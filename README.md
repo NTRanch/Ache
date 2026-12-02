@@ -22,7 +22,8 @@ using toys to satisfy your ache.
 > between releases — when it does, this Quickstart and the
 > [configuration reference](docs/configuration.md) change with it.
 
-### Install
+<details>
+<summary><strong>Install</strong></summary>
 
 Ache's production code is the MCP server in
 [`mcp/`](mcp/README.md). Build it from source:
@@ -38,7 +39,10 @@ Or build the package directly: `nix build` (in `mcp/`) produces
 `result/bin/ache`. Building outside Nix needs the D-Bus
 development files (`pkg-config dbus-1`) for the Bluetooth stack.
 
-### Configure (optional)
+</details>
+
+<details>
+<summary><strong>Configure (optional)</strong></summary>
 
 With no configuration, ache runs on its defaults: mock transport,
 fixture toys, no real target. To configure it, copy the fully
@@ -62,7 +66,10 @@ host = "192.168.1.10"   # the Lovense Remote app's LAN address
 port = 20010            # the app's port (its HTTPS port is usually 30010)
 ```
 
-### Connect a client
+</details>
+
+<details>
+<summary><strong>Connect a client</strong></summary>
 
 Ache is a stdio MCP server (protocol `2026-07-28`, modern era
 only): your MCP client launches it and speaks newline-delimited
@@ -81,7 +88,10 @@ JSON-RPC over stdio. A generic client entry looks like:
 
 Omit the `env` block to run on the defaults.
 
-### Use it
+</details>
+
+<details>
+<summary><strong>Use it</strong></summary>
 
 1. Call `lovense_status` to see the state, then `ache_devices`
    (or `lovense_toys`) to see what is connected. Discovery arms
@@ -98,8 +108,7 @@ A scripted end-to-end smoke over the mock transport ships in
 `mcp/scripts/stdio-smoke.sh`.
 
 </details>
-</div>
-<div align="center">
+
 <details>
 <summary><strong>About ache</strong></summary>
 
@@ -139,11 +148,7 @@ A scripted end-to-end smoke over the mock transport ships in
   expect rough edges and changing configuration. See the
   Quickstart below.
 
-</details>
-</div>
-<div align="center">
-<details>
-<summary><strong>Start here</strong></summary>
+<strong>Start here</strong>
 
 - [mcp/README.md](mcp/README.md): ache, the unified haptics MCP
   server — its safety contract, tool surface, and configuration.
@@ -163,6 +168,7 @@ A scripted end-to-end smoke over the mock transport ships in
   references (Projekt Melody, Iced Coffee with Breastmilk,
   CumPartment), with what a game takes from each.
 
+</details>
 </details>
 </div>
 <div align="center">
