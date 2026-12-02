@@ -1,0 +1,193 @@
+# ache — default configuration, fully documented.
+#
+# Copy this file, edit your copy, and point the server at it:
+#
+#   export ACHE_MCP_CONFIG=/path/to/ache.toml
+#
+# With ACHE_MCP_CONFIG unset, the server runs on exactly the
+# defaults in this file. Unknown keys are refused at every level,
+# and no credential value may ever appear here — the opt-in
+# providers name password-store PATHS, and the values are loaded
+# from the password store at runtime.
+#
+# Full reference: docs/configuration.md
+
+# Which Lovense transport serves the Lovense provider.
+# Valid: "mock" (fixture toys, no network) | "real" (the target below).
+transport = "mock"
+
+# The Lovense Remote app target: a bare hostname or IPv4 address
+# (no scheme, path, or port). Empty = no target: calls that need
+# one fail with target_unconfigured and no network call is made.
+host = ""
+
+# The target app's port, 1..=65535.
+# (The app's HTTPS port is usually 30010.)
+port = 20010
+
+# Whether the Lovense transport speaks HTTPS to the target.
+use_https = false
+
+# The intensity ceiling, 0..=20 on the unified scale. The gate
+# refuses every outbound strength above it outright — nothing is
+# sent. Within the ceiling, a target's own narrower range clamps
+# further.
+intensity_ceiling = 20
+
+# The heartbeat watchdog window, 1..=60 seconds. While output is
+# active, every tool call is a heartbeat; silence past this
+# window zeroes output on every provider.
+watchdog_secs = 5
+
+[buttplug]
+# Whether the embedded, in-process Buttplug provider runs.
+enabled = true
+
+# How long one Buttplug discovery scan listens, in milliseconds,
+# 100..=10000.
+scan_ms = 1500
+
+[server_api]
+# Whether the Lovense Server API (cloud) provider runs. Opt-in:
+# off by default; the local routes remain the default.
+enabled = false
+
+# Password-store PATH of the Lovense developer token.
+# A path, never the token value.
+token_pass_entry = "lovense/ntr/token"
+
+# Password-store PATH of the paired user id, placed in the store
+# as the final step of QR pairing. A path, never a value.
+uid_pass_entry = "lovense/ntr/uid"
+
+[rumble]
+# Whether the ache.rumble/v1 event-source input runs. Even when
+# on, nothing reaches a device unless the master toggle is armed.
+enabled = false
+
+# The router's emission tick, 100..=1000 milliseconds. Output is
+# emitted only at the tick, never faster.
+tick_ms = 100
+
+# Absolute path of the live input Unix socket (at most 107
+# bytes, no `..` component). Default: unset — no live listener.
+# socket = "/run/user/1000/ache-rumble.sock"
+
+# A registered rumble source. Default: none registered.
+# At most 16 sources; ids are unique.
+#
+# [[rumble.source]]
+# # The source's identifier, 1..=64 bytes. Required.
+# id = "my-game"
+# # The source's gain, 1..=500 (a 0..5x multiplier). Default 100.
+# gain_percent = 100
+# # The highest motor value this source may send, 0..=100 percent.
+# # Default 100.
+# ceiling_percent = 100
+
+# A rumble mapping: one (source, motor) pair drives one
+# (device, function). Default: no mappings. At most 32.
+#
+# [[rumble.map]]
+# # The registered source id. Required; must name a source above.
+# source = "my-game"
+# # "heavy" (low-frequency) or "light" (high-frequency). Required.
+# motor = "heavy"
+# # The unified device id to drive, e.g. "buttplug:0". Required.
+# device = "buttplug:0"
+# # One of: Vibrate | Rotate | Oscillate | Suction. Required.
+# function = "Vibrate"
+# # The strongest output this mapping may emit, 0..=20.
+# # Default 20.
+# max_strength = 20
+
+[tcode]
+# Whether the TCode multi-axis provider (SR6 / OSR2 / SSR1) runs.
+enabled = false
+
+# The device model. Valid: "SR6" | "OSR2" | "SSR1".
+device = "SR6"
+
+# Which byte link the provider opens in real mode.
+# Valid: "udp" | "serial". host/port below apply to udp only;
+# serial/baud apply to serial only — setting the other link's
+# options refuses the config.
+link = "udp"
+
+# UDP link only: the device's host (bare hostname or IPv4,
+# never empty).
+host = "127.0.0.1"
+
+# UDP link only: the device's UDP port, 1..=65535.
+port = 8000
+
+# Serial link only: the device path. Required when link =
+# "serial". Must start with /dev/ and be at most 128 bytes.
+# serial = "/dev/ttyUSB0"
+#
+# Serial link only: the baud rate, 1200..=2000000.
+# Default 115200. (Commented out here: with link = "udp" a baud
+# value refuses the config.)
+# baud = 115200
+
+# The per-axis minimum position window, axes L0 L1 L2 R0 R1 R2,
+# on the 0..=100 position scale: exactly six values, each
+# 0..=100 and no greater than its axis_max.
+axis_min = [10, 10, 10, 10, 10, 10]
+
+# The per-axis maximum position window; same shape as axis_min.
+axis_max = [90, 90, 90, 90, 90, 90]
+
+# The slew bound: the most one axis may move per 20 ms frame,
+# 1..=100.
+max_step = 4
+
+[xtoys]
+# Whether the XToys webhook (cloud) provider runs. Opt-in: off
+# by default. Note: stop on this route is synchronous dispatch
+# with an acknowledged zero over a third-party relay, not a
+# synchronous zero.
+enabled = false
+
+# Password-store PATH of the webhook id. A path, never the id
+# value — the id is a bearer credential, loaded at runtime.
+webhook_id_pass_entry = "xtoys/webhook-id"
+
+# Password-store PATH of the shared-webhook auth token, for
+# shared webhooks only. Default: unset — private webhooks need
+# none.
+# auth_token_pass_entry = "xtoys/token"
+
+# A declared XToys device. The webhook cannot enumerate, so
+# devices exist on this route only as declarations, confirmed
+# live by the reference script's probe. Default: none declared.
+# At most 32 devices; slugs are unique.
+#
+# [[xtoys.device]]
+# # The id ache and the script agree on; the unified device id
+# # is xtoys:<slug>. 1..=64 bytes of lowercase ASCII, digits,
+# # and `-`, not starting or ending with `-`. Required.
+# slug = "lush-4"
+# # The display name. Required, 1..=253 bytes.
+# name = "Lush 4"
+# # The XToys block type, when known. The probe answer overrides
+# # it at discovery. Default: unset.
+# kind = "Vibrator"
+# # Whether this device is Class E (electrical). A Class E
+# # device carries its class mark on every surface. Default false.
+# class_e = false
+# # Whether the device's waveform is documented (the Class E
+# # data flag). Default false.
+# waveform_documented = false
+#
+# # One declared capability of the device. At most 16 per device.
+# [[xtoys.device.capability]]
+# # The capability's name. Required. Either a gate feature name
+# # (mapped) or a provider-native name carried unmapped.
+# feature = "Vibrate"
+# # For a gate feature: required, 1..=the feature's API maximum
+# # (Vibrate 20, Rotate 20, Pump 3, Thrusting 20, Fingering 20,
+# # Suction 20, Depth 3, Stroke 100, Oscillate 20, All 20).
+# # For an unmapped name: must be absent — the gate refuses it
+# # by name.
+# max = 20

@@ -8,36 +8,121 @@
 
 *More than scratches your "itch"*
 
-Home of **ache**, Nice Thoughts Ranch's unified haptics MCP
-server: a way to interact with and use toys to satisfy your
-ache. One gated tool surface speaks for the Lovense routes,
-the embedded Buttplug.io provider, and the opt-in XToys
-webhook route. The repo also holds the integration work
-around the server: the studio's presence in the Lovense App
-Gallery, and media-sync research for future interactive
-media.
+Ache is a unified haptics MCP server: one gated tool surface for
+using toys to satisfy your ache.
 
-This is a planning and integration repo. It contains no credentials.
-Its production code is the MCP server in [`mcp/`](mcp/README.md) —
-**ache**, the unified haptics server (Lovense Standard API local
-route + embedded Buttplug + the opt-in Server API cloud route +
-the opt-in XToys webhook cloud route, behind one gated tool
-surface), built under the checklist gates below.
-
-**Meet Lana.** Lana is ache's guide and companion — her room
-is the ache GUI, and she walks you through the catalogue, the
-trial sessions, and the lexicon. She is passionate about people
-enjoying their toys, and two things stand at the front of
-everything she does: consent and privacy. Ache is built the
-same way. The master switch starts off, nothing moves until
-someone deliberately arms a session, and every output passes
-the `decide()` gate. The local routes stay on your own
-machine; the cloud routes exist only if you opt in.
+- **What it is** — a stdio MCP server (`ache`, in
+  [`mcp/`](mcp/README.md)) that speaks for every route below
+  behind a single tool surface. It contains no credentials.
+- **What it connects** — Lovense toys over the Standard API
+  local Game Mode route, devices over the embedded Buttplug.io
+  provider, and two opt-in cloud routes: the Lovense Server API
+  and the XToys webhook route. TCode multi-axis devices (SR6 /
+  OSR2 / SSR1) are driven through the program engine.
+- **The safety model** — the master switch starts off and
+  nothing moves until a session is deliberately armed with
+  `lovense_arm`. Every output passes the one pure `decide()`
+  gate, and a strength above the configured ceiling is refused
+  outright — never silently clamped down and sent. `lovense_stop`
+  zeroes every device on every provider and is always available.
+- **Lana** — ache's guide and companion. Her room is the ache
+  GUI, and she walks you through the catalogue, the trial
+  sessions, and the lexicon. She is passionate about people
+  enjoying their toys, with consent and privacy at the forefront
+  of everything she does: the local routes stay on your own
+  machine, and the cloud routes exist only if you opt in.
+- **Work in progress** — ache is under active development;
+  expect rough edges and changing configuration. See the
+  Quickstart below.
 
 <p align="center">
   <img src="docs/ache-hero-lana.png" alt="Ache — Lana, ache's guide, scratching an itch with a powered back scratcher" width="100%">
 </p>
 
+<details open>
+<summary>**Quickstart**</summary>
+
+> **Work in progress.** Ache is under active development. Expect
+> rough edges, and expect the configuration surface to change
+> between releases — when it does, this Quickstart and the
+> [configuration reference](docs/configuration.md) change with it.
+
+### Install
+
+Ache's production code is the MCP server in
+[`mcp/`](mcp/README.md). Build it from source:
+
+```sh
+cd mcp
+nix develop          # cargo, clippy, rustfmt, python3, pkg-config, dbus
+cargo build --release
+# the binary is target/release/ache
+```
+
+Or build the package directly: `nix build` (in `mcp/`) produces
+`result/bin/ache`. Building outside Nix needs the D-Bus
+development files (`pkg-config dbus-1`) for the Bluetooth stack.
+
+### Configure (optional)
+
+With no configuration, ache runs on its defaults: mock transport,
+fixture toys, no real target. To configure it, copy the fully
+documented default config and edit your copy:
+
+```sh
+cp examples/ache.toml ache.toml
+export ACHE_MCP_CONFIG="$PWD/ache.toml"
+```
+
+Every option, its type, its default, and what it controls is in
+the [full configuration reference](docs/configuration.md). The
+config file is TOML; unknown keys are refused, and it can name
+password-store paths for credentials but never credential values.
+
+For a real Lovense target, the minimum real configuration is:
+
+```toml
+transport = "real"
+host = "192.168.1.10"   # the Lovense Remote app's LAN address
+port = 20010            # the app's port (its HTTPS port is usually 30010)
+```
+
+### Connect a client
+
+Ache is a stdio MCP server (protocol `2026-07-28`, modern era
+only): your MCP client launches it and speaks newline-delimited
+JSON-RPC over stdio. A generic client entry looks like:
+
+```json
+{
+  "mcpServers": {
+    "ache": {
+      "command": "/path/to/ache",
+      "env": { "ACHE_MCP_CONFIG": "/path/to/ache.toml" }
+    }
+  }
+}
+```
+
+Omit the `env` block to run on the defaults.
+
+### Use it
+
+1. Call `lovense_status` to see the state, then `ache_devices`
+   (or `lovense_toys`) to see what is connected. Discovery arms
+   nothing.
+2. Call `lovense_arm` — the explicit act that makes output
+   possible. Nothing else arms the server.
+3. Drive output with `lovense_function`, `lovense_pattern`, or
+   `lovense_preset`. Strengths above the configured ceiling are
+   refused outright.
+4. `lovense_stop` zeroes everything and latches the master off,
+   in any state, at any time.
+
+A scripted end-to-end smoke over the mock transport ships in
+`mcp/scripts/stdio-smoke.sh`.
+
+</details>
 <details>
 <summary>**Start here**</summary>
 
