@@ -35,8 +35,10 @@
 //! `ceiling_percent`); events are one JSON object per line; values
 //! hold set-and-hold and decay after [`SILENCE_DECAY_MS`] of silence
 //! by ache's own receive clock; emission happens only at the session
-//! tick, only through `decide()`, each output a bounded
-//! [`OUTPUT_TIME_SEC`] function. Refusals are named ([`Refusal::name`])
+//! tick, only through `decide()`, each output a bounded function:
+//! held outputs ride the [`OUTPUT_TIME_MS`] refresh duration, and a
+//! `pulse` may carry its own shaped `duration_ms` (1..=3_600_000 ms,
+//! refused by name outside it). Refusals are named ([`Refusal::name`])
 //! and a refused event changes no state.
 //!
 //! What the census found and this surface refuses by construction:
@@ -64,9 +66,15 @@ pub const SILENCE_DECAY_MS: u64 = 500;
 pub const TICK_MS_DEFAULT: u64 = 100;
 pub const TICK_MS_MIN: u64 = 100;
 pub const TICK_MS_MAX: u64 = 1_000;
-/// Duration of each emitted function output, seconds (the gate's
-/// smallest bounded duration, as in rumble).
-pub const OUTPUT_TIME_SEC: i64 = 1;
+/// Duration of a held output's emission, milliseconds: the refresh
+/// vehicle (held channels are re-emitted inside this window — see
+/// [`REFRESH_MS`]), and the duration of a `pulse` that carries no
+/// `duration_ms` of its own.
+pub const OUTPUT_TIME_MS: i64 = 1_000;
+/// Longest shaped pulse duration, milliseconds: the gate's own
+/// maximum, restated so the router refuses by name before the gate
+/// is ever asked.
+pub const DURATION_MS_MAX: u64 = 3_600_000;
 /// A held nonzero output is re-emitted at least this often.
 pub const REFRESH_MS: u64 = 500;
 pub const SOURCES_MAX: usize = 16;
@@ -177,6 +185,9 @@ pub enum Refusal {
         value_milli: u32,
         ceiling_milli: u32,
     },
+    DurationOutOfRange {
+        duration_ms: u64,
+    },
     StaleTimestamp {
         source: String,
         t_ms: u64,
@@ -196,6 +207,7 @@ impl Refusal {
             Refusal::UnregisteredSource(_) => "unregistered_source",
             Refusal::ValueOutOfRange { .. } => "value_out_of_range",
             Refusal::OverCeiling { .. } => "over_ceiling",
+            Refusal::DurationOutOfRange { .. } => "duration_out_of_range",
             Refusal::StaleTimestamp { .. } => "stale_timestamp",
             Refusal::TickTooFast { .. } => "tick_too_fast",
         }
@@ -215,6 +227,10 @@ impl Refusal {
                 ceiling_milli,
             } => format!(
                 "source {source:?} value {value_milli}/1000 exceeds its registered ceiling {ceiling_milli}/1000"
+            ),
+            Refusal::DurationOutOfRange { duration_ms } => format!(
+                "duration_ms {duration_ms} is outside 1..={DURATION_MS_MAX}; \
+                 zero would be indefinite output, which does not exist here"
             ),
             Refusal::StaleTimestamp {
                 source,
@@ -245,6 +261,12 @@ pub struct GameEvent {
     pub name: String,
     pub value: f64,
     pub t_ms: u64,
+    /// For `pulse` events only: the shaped output duration in
+    /// milliseconds (1..=3_600_000). Absent, a pulse rides the
+    /// router's bounded refresh duration like every held output.
+    /// Any other kind carrying it is refused at ingest.
+    #[serde(default)]
+    pub duration_ms: Option<u64>,
 }
 
 impl GameEvent {
@@ -287,6 +309,19 @@ pub struct GameOutput {
     pub device: String,
     pub function: String,
     pub strength: i64,
+    /// The bounded duration the gate is asked for, milliseconds:
+    /// the winning pulse's shaped duration, or [`OUTPUT_TIME_MS`]
+    /// for held outputs and unshaped pulses.
+    pub duration_ms: i64,
+}
+
+/// A `pulse` waiting for the tick: its value, and the shaped
+/// duration it carried (paired — the duration belongs to the value
+/// that wins the merge).
+#[derive(Clone, Copy, Debug, Default)]
+struct PendingPulse {
+    value_milli: u32,
+    duration_ms: Option<u64>,
 }
 
 #[derive(Clone, Copy, Debug, Default)]
@@ -311,7 +346,7 @@ pub struct Router {
     /// `set` / `position` channels, keyed by (source, event name).
     held: BTreeMap<ChannelKey, Channel>,
     /// `pulse` values waiting for the next tick, keyed the same.
-    pending: BTreeMap<ChannelKey, u32>,
+    pending: BTreeMap<ChannelKey, PendingPulse>,
     /// Latest `threshold_stop` readings, keyed the same.
     readings: BTreeMap<ChannelKey, Channel>,
     last_t_ms: BTreeMap<String, u64>,
@@ -320,6 +355,26 @@ pub struct Router {
     /// Proposal generation: bumped by every `reset`, so a proposal
     /// extracted before a stop is distinguishable from a fresh one.
     epoch: u64,
+}
+
+/// Combine one mapping's contribution into the wanted map: the
+/// greater strength wins with its duration; equal strengths keep
+/// the longer duration, so a shaped pulse is never shortened by an
+/// equal held channel riding the same target.
+fn merge(
+    wanted: &mut BTreeMap<TargetKey, (i64, i64)>,
+    target: TargetKey,
+    strength: i64,
+    duration_ms: i64,
+) {
+    match wanted.get_mut(&target) {
+        None => {
+            wanted.insert(target, (strength, duration_ms));
+        }
+        Some(slot) if strength > slot.0 => *slot = (strength, duration_ms),
+        Some(slot) if strength == slot.0 => slot.1 = slot.1.max(duration_ms),
+        Some(_) => {}
+    }
 }
 
 fn to_milli(value: f64) -> Result<u32, Refusal> {
@@ -389,6 +444,20 @@ impl Router {
             });
         }
         let kind = Kind::parse(&event.kind).expect("parse rejects unknown kinds");
+        // A shaped duration is pulse vocabulary only, inside the
+        // gate's own bounds. Validated here — after admission,
+        // before any state changes — so a refusal is free.
+        if let Some(duration_ms) = event.duration_ms {
+            if kind != Kind::Pulse {
+                return Err(Refusal::Malformed(format!(
+                    "duration_ms is only valid on pulse events, not {}",
+                    event.kind
+                )));
+            }
+            if !(1..=DURATION_MS_MAX).contains(&duration_ms) {
+                return Err(Refusal::DurationOutOfRange { duration_ms });
+            }
+        }
         let id = source.id.clone();
         if let Some(last_t_ms) = self.last_t_ms.get(&id)
             && event.t_ms <= *last_t_ms
@@ -403,8 +472,13 @@ impl Router {
         let key = (id, event.name.clone());
         match kind {
             Kind::Pulse => {
-                let slot = self.pending.entry(key).or_insert(0);
-                *slot = (*slot).max(value_milli);
+                let slot = self.pending.entry(key).or_default();
+                if value_milli > slot.value_milli {
+                    *slot = PendingPulse {
+                        value_milli,
+                        duration_ms: event.duration_ms,
+                    };
+                }
             }
             Kind::Set | Kind::Position => {
                 self.held.insert(
@@ -449,25 +523,27 @@ impl Router {
         }
         self.readings
             .retain(|_, channel| now_ms.saturating_sub(channel.last_rx_ms) <= SILENCE_DECAY_MS);
-        let mut wanted: BTreeMap<TargetKey, i64> = BTreeMap::new();
+        let mut wanted: BTreeMap<TargetKey, (i64, i64)> = BTreeMap::new();
         let mut pulsed: Vec<TargetKey> = Vec::new();
         for mapping in &self.config.mappings {
             let key = (mapping.source.clone(), mapping.event.clone());
             let target = (mapping.device.clone(), mapping.function.clone());
             match mapping.kind {
                 Kind::Pulse => {
-                    if let Some(value) = self.pending.get(&key) {
-                        let strength = self.scaled(&mapping.source, *value, mapping.max_strength);
-                        let slot = wanted.entry(target.clone()).or_insert(0);
-                        *slot = (*slot).max(strength);
+                    if let Some(pulse) = self.pending.get(&key) {
+                        let strength =
+                            self.scaled(&mapping.source, pulse.value_milli, mapping.max_strength);
+                        let duration_ms = pulse.duration_ms.map_or(OUTPUT_TIME_MS, |ms| {
+                            i64::try_from(ms).unwrap_or(OUTPUT_TIME_MS)
+                        });
+                        merge(&mut wanted, target.clone(), strength, duration_ms);
                         pulsed.push(target);
                     }
                 }
                 Kind::Set | Kind::Position => {
                     let value = self.held.get(&key).map_or(0, |channel| channel.value_milli);
                     let strength = self.scaled(&mapping.source, value, mapping.max_strength);
-                    let slot = wanted.entry(target).or_insert(0);
-                    *slot = (*slot).max(strength);
+                    merge(&mut wanted, target, strength, OUTPUT_TIME_MS);
                 }
                 Kind::ThresholdStop => {}
             }
@@ -488,11 +564,14 @@ impl Router {
                 channel.value_milli < u32::from(mapping.threshold_percent) * 10
             });
             if !cleared {
-                wanted.insert((mapping.device.clone(), mapping.function.clone()), 0);
+                wanted.insert(
+                    (mapping.device.clone(), mapping.function.clone()),
+                    (0, OUTPUT_TIME_MS),
+                );
             }
         }
         let mut outputs = Vec::new();
-        for (key, strength) in wanted {
+        for (key, (strength, duration_ms)) in wanted {
             let send = match self.emitted.get(&key) {
                 None => strength > 0,
                 Some(last) if last.strength != strength => true,
@@ -514,6 +593,7 @@ impl Router {
                     device: key.0,
                     function: key.1,
                     strength,
+                    duration_ms,
                 });
             }
         }
@@ -689,6 +769,7 @@ mod tests {
             name: name.into(),
             value,
             t_ms,
+            duration_ms: None,
         }
     }
 
@@ -697,6 +778,7 @@ mod tests {
             device: device.into(),
             function: function.into(),
             strength,
+            duration_ms: OUTPUT_TIME_MS,
         }
     }
 
@@ -988,5 +1070,118 @@ mod tests {
         router.ingest(&event("pulse", "hit", 1.0, 2), 0).unwrap();
         router.reset();
         assert!(router.tick(0).unwrap().is_empty());
+    }
+
+    fn event_ms(
+        kind: &str,
+        name: &str,
+        value: f64,
+        t_ms: u64,
+        duration_ms: Option<u64>,
+    ) -> GameEvent {
+        GameEvent {
+            duration_ms,
+            ..event(kind, name, value, t_ms)
+        }
+    }
+
+    fn out_ms(device: &str, function: &str, strength: i64, duration_ms: i64) -> GameOutput {
+        GameOutput {
+            duration_ms,
+            ..out(device, function, strength)
+        }
+    }
+
+    #[test]
+    fn pulse_with_a_shaped_duration_carries_it_to_the_output() {
+        let mut router = Router::new(config());
+        router
+            .ingest(&event("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        router
+            .ingest(&event_ms("pulse", "hit", 0.5, 2, Some(250)), 0)
+            .unwrap();
+        assert_eq!(
+            router.tick(0).unwrap(),
+            vec![out_ms("buttplug:1", "Vibrate", 10, 250)]
+        );
+    }
+
+    #[test]
+    fn pulse_without_a_duration_rides_the_refresh_duration() {
+        let mut router = Router::new(config());
+        router
+            .ingest(&event("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        router.ingest(&event("pulse", "hit", 0.5, 2), 0).unwrap();
+        assert_eq!(
+            router.tick(0).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 10)]
+        );
+    }
+
+    #[test]
+    fn shaped_duration_follows_the_winning_pulse_value() {
+        for order in [0, 1] {
+            let mut router = Router::new(config());
+            router
+                .ingest(&event("threshold_stop", "arousal", 0.5, 1), 0)
+                .unwrap();
+            let pulses = [(0.5, 250), (0.25, 900)];
+            let pulses = if order == 0 {
+                [pulses[0], pulses[1]]
+            } else {
+                [pulses[1], pulses[0]]
+            };
+            for (index, (value, duration_ms)) in pulses.iter().enumerate() {
+                router
+                    .ingest(
+                        &event_ms("pulse", "hit", *value, 2 + index as u64, Some(*duration_ms)),
+                        0,
+                    )
+                    .unwrap();
+            }
+            assert_eq!(
+                router.tick(0).unwrap(),
+                vec![out_ms("buttplug:1", "Vibrate", 10, 250)],
+                "order {order}"
+            );
+        }
+    }
+
+    #[test]
+    fn duration_ms_on_a_non_pulse_event_is_refused_and_changes_no_state() {
+        let mut router = Router::new(config());
+        let refusal = router
+            .ingest(&event_ms("set", "scene.intensity", 0.5, 7, Some(250)), 0)
+            .unwrap_err();
+        assert_eq!(refusal.name(), "malformed_event");
+        // No state changed: the refused event's timestamp is still
+        // admissible for a well-formed event.
+        router
+            .ingest(&event("set", "scene.intensity", 0.5, 7), 0)
+            .unwrap();
+    }
+
+    #[test]
+    fn duration_ms_out_of_range_is_refused_by_name() {
+        let mut router = Router::new(config());
+        for bad in [0_u64, DURATION_MS_MAX + 1] {
+            let refusal = router
+                .ingest(&event_ms("pulse", "hit", 0.5, 1, Some(bad)), 0)
+                .unwrap_err();
+            assert_eq!(refusal.name(), "duration_out_of_range", "{bad}");
+        }
+        // The boundary itself is admissible.
+        router
+            .ingest(&event_ms("pulse", "hit", 0.5, 1, Some(DURATION_MS_MAX)), 0)
+            .unwrap();
+    }
+
+    #[test]
+    fn pulse_event_json_with_duration_ms_parses() {
+        let line = r#"{"spec":"ache.game/v1","source":"beat-game","kind":"pulse","name":"hit","value":0.5,"t_ms":7,"duration_ms":250}"#;
+        let parsed = GameEvent::parse(line).unwrap();
+        assert_eq!(parsed.duration_ms, Some(250));
     }
 }

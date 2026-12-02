@@ -120,13 +120,13 @@ fn probe_message(probe_id: &str) -> Value {
     json!({ "action": "ache_probe", "probe": probe_id })
 }
 
-fn function_message(slug: &str, feature: &str, percent: u8, seconds: i64) -> Value {
+fn function_message(slug: &str, feature: &str, percent: u8, duration_ms: i64) -> Value {
     json!({
         "action": "ache_function",
         "device": slug,
         "feature": feature,
         "strength": percent,
-        "seconds": seconds,
+        "duration_ms": duration_ms,
     })
 }
 
@@ -643,11 +643,11 @@ impl XtoysProvider {
     /// Schedule ache's own stop dispatch for one function at its
     /// gate bound (the script auto-zeroes too — defence in depth,
     /// DESIGN §5.2). Superseded generations do nothing.
-    fn schedule_stop(&self, slug: String, feature: String, generation: u64, time_sec: i64) {
+    fn schedule_stop(&self, slug: String, feature: String, generation: u64, time_ms: i64) {
         let transport = self.transport.clone();
         let active = self.active.clone();
         let stop_id = self.next_id("stop");
-        let wait = Duration::from_secs(u64::try_from(time_sec).unwrap_or(0));
+        let wait = Duration::from_millis(u64::try_from(time_ms).unwrap_or(0));
         let _ = std::thread::Builder::new()
             .name("ache-xtoys-scheduled-stop".into())
             .spawn(move || {
@@ -847,7 +847,7 @@ impl DeviceProvider for XtoysProvider {
             AllowedOutput::Function {
                 feature,
                 strength,
-                time_sec,
+                time_ms,
                 toy,
                 ..
             } => {
@@ -887,7 +887,7 @@ impl DeviceProvider for XtoysProvider {
                 };
                 let percent = function_percent(feature, *strength);
                 self.transport
-                    .send_message(&function_message(&slug, feature, percent, *time_sec))?;
+                    .send_message(&function_message(&slug, feature, percent, *time_ms))?;
                 {
                     let mut active = self
                         .active
@@ -902,7 +902,7 @@ impl DeviceProvider for XtoysProvider {
                     }
                 }
                 if percent > 0 {
-                    self.schedule_stop(slug, feature.clone(), generation, *time_sec);
+                    self.schedule_stop(slug, feature.clone(), generation, *time_ms);
                     self.reap_heartbeat();
                     self.kick_heartbeat();
                 }
@@ -912,7 +912,7 @@ impl DeviceProvider for XtoysProvider {
                 features,
                 interval_ms,
                 strengths,
-                time_sec,
+                time_ms,
                 toy,
                 ..
             } => {
@@ -994,7 +994,7 @@ impl DeviceProvider for XtoysProvider {
                 let stop_id = self.next_id("stop");
                 let strengths = strengths.clone();
                 let interval = Duration::from_millis(u64::try_from(*interval_ms).unwrap_or(0));
-                let deadline = Duration::from_secs(u64::try_from(*time_sec).unwrap_or(0));
+                let deadline = Duration::from_millis(u64::try_from(*time_ms).unwrap_or(0));
                 let slug_run = slug.clone();
                 let driven_run = driven.clone();
                 let spawned = std::thread::Builder::new()
@@ -1338,11 +1338,11 @@ mod tests {
         }
     }
 
-    fn function(feature: &str, strength: i64, time_sec: i64, toy: &str) -> AllowedOutput {
+    fn function(feature: &str, strength: i64, time_ms: i64, toy: &str) -> AllowedOutput {
         AllowedOutput::Function {
             feature: feature.to_string(),
             strength,
-            time_sec,
+            time_ms,
             toy: toy.to_string(),
             clamped: false,
         }
@@ -1373,10 +1373,10 @@ mod tests {
             json!({ "action": "ache_probe", "probe": "p1" })
         );
         assert_eq!(
-            function_message("lush-4", "Vibrate", 50, 30),
+            function_message("lush-4", "Vibrate", 50, 30_000),
             json!({
                 "action": "ache_function", "device": "lush-4",
-                "feature": "Vibrate", "strength": 50, "seconds": 30,
+                "feature": "Vibrate", "strength": 50, "duration_ms": 30_000,
             })
         );
         assert_eq!(
@@ -1520,7 +1520,7 @@ mod tests {
         let provider = provider(&fake);
         provider.discover().unwrap();
         provider
-            .execute(&function("Vibrate", 10, 1, "xtoys:lush-4"))
+            .execute(&function("Vibrate", 10, 1_000, "xtoys:lush-4"))
             .unwrap();
         let sent = fake.sent();
         let call = sent
@@ -1530,7 +1530,7 @@ mod tests {
         assert_eq!(call["device"], "lush-4");
         assert_eq!(call["feature"], "Vibrate");
         assert_eq!(call["strength"], 50);
-        assert_eq!(call["seconds"], 1);
+        assert_eq!(call["duration_ms"], 1_000);
         // Ache's own scheduled stop lands at the gate bound
         // (defence in depth beside the script's auto-zero).
         wait_for("the scheduled stop", || {
@@ -1609,7 +1609,7 @@ mod tests {
                 features: "v".to_string(),
                 interval_ms: 50,
                 strengths: vec![10, 20],
-                time_sec: 1,
+                time_ms: 1_000,
                 toy: "xtoys:lush-4".to_string(),
                 clamped: false,
             })
@@ -1641,7 +1641,7 @@ mod tests {
         let provider = provider(&fake);
         provider.discover().unwrap();
         provider
-            .execute(&function("Vibrate", 10, 3, "xtoys:lush-4"))
+            .execute(&function("Vibrate", 10, 3_000, "xtoys:lush-4"))
             .unwrap();
         wait_for("a heartbeat", || {
             fake.sent()

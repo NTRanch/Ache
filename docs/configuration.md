@@ -129,9 +129,13 @@ Fixed behaviour, not options: a held channel silent for more than
 same silence; the threshold interlock is fail-closed — no reading,
 a stale reading, or a refused reading leaves the mapped output at
 zero, and only a fresh reading below the set point clears it; each
-emitted output is a bounded 1-second function, refreshed while it
-holds; an event above its source's registered ceiling is refused
-by name (`over_ceiling`), never clamped.
+emitted output is a bounded function: held outputs run 1 second
+and are refreshed while they hold; a `pulse` event may carry
+`duration_ms` (1..=3_600_000) to shape its own output's duration
+instead — outside those bounds it is refused by name
+(`duration_out_of_range`), and on any other kind it is refused as
+`malformed_event`; an event above its source's registered ceiling
+is refused by name (`over_ceiling`), never clamped.
 
 ### `[[game.source]]` — one registered source (at most 16)
 

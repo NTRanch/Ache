@@ -15,7 +15,7 @@
 //! Duration discipline: Buttplug output commands have no built-in
 //! duration, while the gate's contract says indefinite output does not
 //! exist. The provider therefore schedules an auto-zero for every
-//! function output at the plan's `time_sec`, patterns run as stepping
+//! function output at the plan's `time_ms`, patterns run as stepping
 //! tasks that end by zeroing what they drove, and a zero (stop,
 //! disarm, watchdog) aborts every pending task before stopping all
 //! devices. A new command to a device supersedes its pending tasks.
@@ -455,9 +455,9 @@ struct HalfStroke {
 }
 
 /// The stroke program for a position-bound Thrusting plan. Pure and
-/// bounded: whole traverses only, never past `time_sec`. A model with no
+/// bounded: whole traverses only, never past `time_ms`. A model with no
 /// evidenced timing table is refused, never given another model's.
-fn stroke_program(model: &str, strength: i64, time_sec: i64) -> Result<Vec<HalfStroke>> {
+fn stroke_program(model: &str, strength: i64, time_ms: i64) -> Result<Vec<HalfStroke>> {
     if model != "Fredorch Device" {
         return err(
             ErrorCode::CapabilityUnsupported,
@@ -478,17 +478,17 @@ fn stroke_program(model: &str, strength: i64, time_sec: i64) -> Result<Vec<HalfS
         );
     };
     let duration_ms = FREDORCH_FULL_TRAVEL_MS[index] + 1;
-    let total_ms = u64::try_from(time_sec).unwrap_or(0).saturating_mul(1000);
+    let total_ms = u64::try_from(time_ms).unwrap_or(0);
     let count = total_ms / u64::from(duration_ms);
     if count == 0 {
         return err(
             ErrorCode::RequestInvalid,
             format!(
-                "time_sec {time_sec} is shorter than one stroke ({duration_ms} ms) at speed {strength}"
+                "time_ms {time_ms} ms is shorter than one stroke ({duration_ms} ms) at speed {strength}"
             ),
         );
     }
-    // Bounded by the gate's time_sec maximum: at most 3_600_000 / 201.
+    // Bounded by the gate's time_ms maximum: at most 3_600_000 / 201.
     let program: Vec<HalfStroke> = (0..count)
         .map(|half| HalfStroke {
             percent: if half % 2 == 0 { 1.0 } else { 0.0 },
@@ -553,9 +553,9 @@ async fn run_stroke(
     device: &ButtplugClientDevice,
     tasks: &mut TaskSet,
     strength: i64,
-    time_sec: i64,
+    time_ms: i64,
 ) -> Result<()> {
-    let program = stroke_program(device.name(), strength, time_sec)?;
+    let program = stroke_program(device.name(), strength, time_ms)?;
     let traverse = |half: &HalfStroke| {
         ClientDeviceOutputCommand::HwPositionWithDuration(
             ClientDeviceCommandValue::Percent(half.percent),
@@ -592,21 +592,21 @@ async fn execute(client: &ButtplugClient, tasks: &mut TaskSet, plan: &AllowedOut
         AllowedOutput::Function {
             feature,
             strength,
-            time_sec,
+            time_ms,
             toy,
             ..
         } => {
             let device = find_device(client, toy)?;
             tasks.abort_device(device.index());
             if is_stroke_binding(device.name(), feature) {
-                return run_stroke(&device, tasks, *strength, *time_sec).await;
+                return run_stroke(&device, tasks, *strength, *time_ms).await;
             }
             run_feature(&device, feature, *strength, false).await?;
             // Honour the plan's bounded duration: Buttplug commands
             // carry none, so the zero is scheduled here and aborted
             // by any superseding command or stop.
             let sleeper = device.clone();
-            let duration = Duration::from_secs(u64::try_from(*time_sec).unwrap_or(0));
+            let duration = Duration::from_millis(u64::try_from(*time_ms).unwrap_or(0));
             let handle = tokio::spawn(async move {
                 tokio::time::sleep(duration).await;
                 let _ = sleeper.stop().await;
@@ -618,7 +618,7 @@ async fn execute(client: &ButtplugClient, tasks: &mut TaskSet, plan: &AllowedOut
             features,
             interval_ms,
             strengths,
-            time_sec,
+            time_ms,
             toy,
             ..
         } => {
@@ -665,7 +665,7 @@ async fn execute(client: &ButtplugClient, tasks: &mut TaskSet, plan: &AllowedOut
             }
             let strengths = strengths.clone();
             let interval = Duration::from_millis(u64::try_from(*interval_ms).unwrap_or(0));
-            let deadline = Duration::from_secs(u64::try_from(*time_sec).unwrap_or(0));
+            let deadline = Duration::from_millis(u64::try_from(*time_ms).unwrap_or(0));
             let stepping = device.clone();
             let handle = tokio::spawn(async move {
                 let started = tokio::time::Instant::now();
@@ -855,7 +855,7 @@ mod stroke_tests {
     #[test]
     fn every_thrusting_strength_selects_the_same_native_speed() {
         for strength in 1..=20_i64 {
-            let program = stroke_program("Fredorch Device", strength, 3600).unwrap();
+            let program = stroke_program("Fredorch Device", strength, 3_600_000).unwrap();
             let speed = buttplug_speed_for(program[0].duration_ms);
             assert_eq!(speed as i64, strength);
         }
@@ -870,23 +870,29 @@ mod stroke_tests {
     }
     #[test]
     fn programs_alternate_full_range_and_fit_the_duration() {
-        for (strength, time_sec) in [(1, 9), (7, 30), (20, 1), (20, 3600)] {
-            let program = stroke_program("Fredorch Device", strength, time_sec).unwrap();
+        for (strength, time_ms) in [(1, 9_000), (7, 30_000), (20, 1_000), (20, 3_600_000)] {
+            let program = stroke_program("Fredorch Device", strength, time_ms).unwrap();
             let total: u64 = program.iter().map(|half| u64::from(half.duration_ms)).sum();
-            assert!(total <= u64::try_from(time_sec).unwrap() * 1000);
+            assert!(total <= u64::try_from(time_ms).unwrap());
             for (step, half) in program.iter().enumerate() {
                 assert_eq!(half.percent, if step % 2 == 0 { 1.0 } else { 0.0 });
             }
         }
         // 3600 s at the fastest speed is the largest program: bounded.
         assert_eq!(
-            stroke_program("Fredorch Device", 20, 3600).unwrap().len(),
+            stroke_program("Fredorch Device", 20, 3_600_000)
+                .unwrap()
+                .len(),
             17_910
         );
     }
     #[test]
     fn strength_zero_is_an_empty_program() {
-        assert!(stroke_program("Fredorch Device", 0, 30).unwrap().is_empty());
+        assert!(
+            stroke_program("Fredorch Device", 0, 30_000)
+                .unwrap()
+                .is_empty()
+        );
     }
     #[test]
     fn dispatch_translation_names_the_position_output() {
@@ -909,25 +915,25 @@ mod stroke_tests {
             "Fredorch Rotary Device",
             "",
         ] {
-            let error = stroke_program(model, 10, 30).unwrap_err();
+            let error = stroke_program(model, 10, 30_000).unwrap_err();
             assert_eq!(error.code, ErrorCode::CapabilityUnsupported);
         }
     }
     #[test]
     fn unclamped_strengths_are_refused_never_extrapolated() {
         for strength in [-1, 21, 99, i64::MAX, i64::MIN] {
-            let error = stroke_program("Fredorch Device", strength, 30).unwrap_err();
+            let error = stroke_program("Fredorch Device", strength, 30_000).unwrap_err();
             assert_eq!(error.code, ErrorCode::RequestInvalid);
         }
     }
     #[test]
     fn a_duration_shorter_than_one_stroke_is_refused() {
         // Speed 1 needs 8049 ms per traverse.
-        let error = stroke_program("Fredorch Device", 1, 8).unwrap_err();
+        let error = stroke_program("Fredorch Device", 1, 8_000).unwrap_err();
         assert_eq!(error.code, ErrorCode::RequestInvalid);
-        assert!(stroke_program("Fredorch Device", 1, 9).is_ok());
-        for time_sec in [0, -5] {
-            assert!(stroke_program("Fredorch Device", 20, time_sec).is_err());
+        assert!(stroke_program("Fredorch Device", 1, 9_000).is_ok());
+        for time_ms in [0, -5] {
+            assert!(stroke_program("Fredorch Device", 20, time_ms).is_err());
         }
     }
     #[test]
@@ -944,8 +950,8 @@ mod stroke_tests {
     fn stroke_streams_replay_byte_identically_three_times() {
         let stream = || {
             let mut bytes = Vec::new();
-            for (strength, time_sec) in [(7, 30), (18, 30), (1, 60), (0, 5)] {
-                for half in stroke_program("Fredorch Device", strength, time_sec).unwrap() {
+            for (strength, time_ms) in [(7, 30_000), (18, 30_000), (1, 60_000), (0, 5_000)] {
+                for half in stroke_program("Fredorch Device", strength, time_ms).unwrap() {
                     bytes.extend_from_slice(&half.percent.to_le_bytes());
                     bytes.extend_from_slice(&half.duration_ms.to_le_bytes());
                 }

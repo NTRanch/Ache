@@ -28,10 +28,17 @@ use serde_json::{Value, json};
 
 use crate::error::{AcheError, ErrorCode, Result};
 
-/// Longest output duration the gate will emit, seconds. On the wire,
-/// `timeSec: 0` means indefinite output; indefinite output does not
-/// exist in this server, so durations are bounded at both ends.
+/// Longest output duration the gate will emit, seconds — the bound
+/// as the whole-second surfaces state it (tool arguments, score
+/// totals). On the wire, `timeSec: 0` means indefinite output;
+/// indefinite output does not exist in this server, so durations
+/// are bounded at both ends.
 pub const TIME_SEC_MAX: i64 = 3_600;
+/// The same bound in the gate's own unit, milliseconds, with a 1 ms
+/// floor (Owner ruling 2026-12-02: sub-second pulse durations are
+/// permitted inside the existing bounds — a granularity change to
+/// the floor, not a bounds change).
+pub const TIME_MS_MAX: i64 = TIME_SEC_MAX * 1_000;
 /// Pattern strength list cap from the wire contract.
 pub const PATTERN_STRENGTHS_MAX: usize = 50;
 /// Pattern step interval floor: the wire contract requires the interval
@@ -136,7 +143,7 @@ pub const PRESET_NAMES: &[&str] = &["pulse", "wave", "fireworks", "earthquake"];
 pub struct FunctionIntent {
     pub feature: String,
     pub strength: i64,
-    pub time_sec: i64,
+    pub time_ms: i64,
     pub toy: Option<String>,
 }
 
@@ -147,7 +154,7 @@ pub struct PatternIntent {
     pub features: String,
     pub interval_ms: i64,
     pub strengths: Vec<i64>,
-    pub time_sec: i64,
+    pub time_ms: i64,
     pub toy: Option<String>,
 }
 
@@ -155,7 +162,7 @@ pub struct PatternIntent {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct PresetIntent {
     pub name: String,
-    pub time_sec: i64,
+    pub time_ms: i64,
     pub toy: Option<String>,
 }
 
@@ -251,7 +258,7 @@ pub enum AllowedOutput {
         feature: String,
         /// Effective strength, clamped to the target range.
         strength: i64,
-        time_sec: i64,
+        time_ms: i64,
         /// The validated target selector (a toy id or unified device id).
         toy: String,
         clamped: bool,
@@ -263,13 +270,13 @@ pub enum AllowedOutput {
         /// Effective strengths, each within the ceiling and the
         /// unified scale.
         strengths: Vec<i64>,
-        time_sec: i64,
+        time_ms: i64,
         toy: String,
         clamped: bool,
     },
     Preset {
         name: String,
-        time_sec: i64,
+        time_ms: i64,
         toy: String,
     },
     /// The panic zero. Allowed in every state.
@@ -317,20 +324,20 @@ fn capability_unsupported<T>(message: impl Into<String>) -> Result<T> {
 
 /// Validate a requested duration. Zero would mean indefinite output on
 /// the wire and is refused outright, never clamped into existence.
-fn valid_time_sec(time_sec: i64) -> Result<i64> {
-    if time_sec < 1 {
+fn valid_time_ms(time_ms: i64) -> Result<i64> {
+    if time_ms < 1 {
         return Err(AcheError::new(
             ErrorCode::RequestInvalid,
-            "time_sec must be at least 1; indefinite output (timeSec 0) is not permitted",
+            "time_ms must be at least 1; indefinite output (timeSec 0) is not permitted",
         ));
     }
-    if time_sec > TIME_SEC_MAX {
+    if time_ms > TIME_MS_MAX {
         return Err(AcheError::new(
             ErrorCode::RequestInvalid,
-            format!("time_sec {time_sec} exceeds the maximum of {TIME_SEC_MAX}"),
+            format!("time_ms {time_ms} exceeds the maximum of {TIME_MS_MAX}"),
         ));
     }
-    Ok(time_sec)
+    Ok(time_ms)
 }
 
 /// Validate the toy selector and return the wire value: the empty string
@@ -489,13 +496,13 @@ fn plan_function(
         return request_invalid("strength must not be negative");
     }
     refuse_over_ceiling(intent.strength, snapshot.ceiling)?;
-    let time_sec = valid_time_sec(intent.time_sec)?;
+    let time_ms = valid_time_ms(intent.time_ms)?;
     let toy = valid_toy(&intent.toy)?;
     let (strength, clamped) = clamp_strength(intent.strength, api_max.min(feature.api_max));
     Ok(AllowedOutput::Function {
         feature: feature.action.to_string(),
         strength,
-        time_sec,
+        time_ms,
         toy,
         clamped,
     })
@@ -578,7 +585,7 @@ fn plan_pattern(
     for s in &intent.strengths {
         refuse_over_ceiling(*s, snapshot.ceiling)?;
     }
-    let time_sec = valid_time_sec(intent.time_sec)?;
+    let time_ms = valid_time_ms(intent.time_ms)?;
     let toy = valid_toy(&intent.toy)?;
     let mut clamped = false;
     let effective_strengths: Vec<i64> = intent
@@ -594,7 +601,7 @@ fn plan_pattern(
         features: intent.features.clone(),
         interval_ms: intent.interval_ms,
         strengths: effective_strengths,
-        time_sec,
+        time_ms,
         toy,
         clamped,
     })
@@ -613,13 +620,24 @@ fn plan_preset(intent: &PresetIntent, caps: &TargetCaps) -> Result<AllowedOutput
             "presets are built into the Lovense Remote app; this target's provider has no presets",
         );
     }
-    let time_sec = valid_time_sec(intent.time_sec)?;
+    let time_ms = valid_time_ms(intent.time_ms)?;
     let toy = valid_toy(&intent.toy)?;
     Ok(AllowedOutput::Preset {
         name: intent.name.clone(),
-        time_sec,
+        time_ms,
         toy,
     })
+}
+
+/// The wire's `timeSec` for a gate duration: whole seconds stay
+/// integers — byte-identical to the whole-second gate's bodies —
+/// and finer durations render as exact decimal seconds.
+fn wire_time_sec(time_ms: i64) -> Value {
+    if time_ms % 1_000 == 0 {
+        json!(time_ms / 1_000)
+    } else {
+        json!(time_ms as f64 / 1_000.0)
+    }
 }
 
 /// Render a gate-approved plan as the Lovense wire body, plus the
@@ -633,21 +651,21 @@ pub fn lovense_wire(plan: &AllowedOutput) -> (Value, Value) {
         AllowedOutput::Function {
             feature,
             strength,
-            time_sec,
+            time_ms,
             toy,
             ..
         } => {
             let body = json!({
                 "command": "Function",
                 "action": format!("{}:{}", feature, strength),
-                "timeSec": time_sec,
+                "timeSec": wire_time_sec(*time_ms),
                 "toy": toy,
                 "apiVer": 1,
             });
             let effective = json!({
                 "feature": feature,
                 "strength": strength,
-                "time_sec": time_sec,
+                "time_ms": time_ms,
                 "toy": toy,
             });
             (body, effective)
@@ -656,7 +674,7 @@ pub fn lovense_wire(plan: &AllowedOutput) -> (Value, Value) {
             features,
             interval_ms,
             strengths,
-            time_sec,
+            time_ms,
             toy,
             ..
         } => {
@@ -670,33 +688,29 @@ pub fn lovense_wire(plan: &AllowedOutput) -> (Value, Value) {
                 "command": "Pattern",
                 "rule": rule,
                 "strength": strength_string,
-                "timeSec": time_sec,
+                "timeSec": wire_time_sec(*time_ms),
                 "toy": toy,
                 "apiVer": 2,
             });
             let effective = json!({
                 "rule": rule,
                 "strengths": strengths,
-                "time_sec": time_sec,
+                "time_ms": time_ms,
                 "toy": toy,
             });
             (body, effective)
         }
-        AllowedOutput::Preset {
-            name,
-            time_sec,
-            toy,
-        } => {
+        AllowedOutput::Preset { name, time_ms, toy } => {
             let body = json!({
                 "command": "Preset",
                 "name": name,
-                "timeSec": time_sec,
+                "timeSec": wire_time_sec(*time_ms),
                 "toy": toy,
                 "apiVer": 1,
             });
             let effective = json!({
                 "name": name,
-                "time_sec": time_sec,
+                "time_ms": time_ms,
                 "toy": toy,
             });
             (body, effective)
@@ -712,7 +726,7 @@ pub fn lovense_wire(plan: &AllowedOutput) -> (Value, Value) {
             let effective = json!({
                 "action": "Stop",
                 "strength": 0,
-                "time_sec": 0,
+                "time_ms": 0,
                 "toy": "",
             });
             (body, effective)
@@ -736,7 +750,7 @@ mod tests {
         OutputIntent::Function(FunctionIntent {
             feature: "Vibrate".to_string(),
             strength,
-            time_sec: 10,
+            time_ms: 10_000,
             toy: None,
         })
     }
@@ -746,7 +760,7 @@ mod tests {
             features: "v".to_string(),
             interval_ms,
             strengths,
-            time_sec: 10,
+            time_ms: 10_000,
             toy: None,
         })
     }
@@ -804,7 +818,7 @@ mod tests {
             features: String::new(),
             interval_ms: 500,
             strengths: vec![7],
-            time_sec: 3,
+            time_ms: 3,
             toy: None,
         });
         let (body, _, _) = allow(decide(&armed(), &intent));
@@ -815,7 +829,7 @@ mod tests {
     fn preset_wave_builds_the_documented_body() {
         let intent = OutputIntent::Preset(PresetIntent {
             name: "wave".to_string(),
-            time_sec: 9,
+            time_ms: 9,
             toy: Some("toy-9".to_string()),
         });
         let (body, effective, clamped) = allow(decide(&armed(), &intent));
@@ -843,7 +857,7 @@ mod tests {
         let intent = OutputIntent::Function(FunctionIntent {
             feature: "Pump".to_string(),
             strength: 10,
-            time_sec: 5,
+            time_ms: 5,
             toy: None,
         });
         let (body, effective, clamped) = allow(decide(&armed(), &intent));
@@ -953,14 +967,14 @@ mod tests {
     fn indefinite_output_is_refused_not_clamped() {
         let mut intent = function(5);
         if let OutputIntent::Function(f) = &mut intent {
-            f.time_sec = 0;
+            f.time_ms = 0;
         }
         assert_eq!(
             deny_code(decide(&armed(), &intent)),
             ErrorCode::RequestInvalid
         );
         if let OutputIntent::Function(f) = &mut intent {
-            f.time_sec = TIME_SEC_MAX + 1;
+            f.time_ms = TIME_MS_MAX + 1;
         }
         assert_eq!(
             deny_code(decide(&armed(), &intent)),
@@ -1001,7 +1015,7 @@ mod tests {
                 features: features.to_string(),
                 interval_ms: 500,
                 strengths: vec![1],
-                time_sec: 5,
+                time_ms: 5,
                 toy: None,
             });
             assert_eq!(
@@ -1027,7 +1041,7 @@ mod tests {
         let intent = OutputIntent::Function(FunctionIntent {
             feature: "Explode".to_string(),
             strength: 1,
-            time_sec: 5,
+            time_ms: 5,
             toy: None,
         });
         assert_eq!(
@@ -1036,7 +1050,7 @@ mod tests {
         );
         let intent = OutputIntent::Preset(PresetIntent {
             name: "custom-thing".to_string(),
-            time_sec: 5,
+            time_ms: 5,
             toy: None,
         });
         assert_eq!(
@@ -1054,7 +1068,7 @@ mod tests {
         let intent = OutputIntent::Function(FunctionIntent {
             feature: "Vibrate".to_string(),
             strength: 1,
-            time_sec: 5,
+            time_ms: 5,
             toy: Some("x".repeat(TOY_ID_BYTES_MAX + 1)),
         });
         assert_eq!(
@@ -1079,7 +1093,7 @@ mod tests {
             pattern(vec![3, 20, 20], 250),
             OutputIntent::Preset(PresetIntent {
                 name: "wave".to_string(),
-                time_sec: 9,
+                time_ms: 9,
                 toy: Some("toy-9".to_string()),
             }),
             OutputIntent::Stop,
@@ -1119,7 +1133,7 @@ mod tests {
         let intent = OutputIntent::Function(FunctionIntent {
             feature: "Rotate".to_string(),
             strength: 5,
-            time_sec: 5,
+            time_ms: 5,
             toy: Some("buttplug:0".to_string()),
         });
         let error = decide_plan(&armed(), &intent, &vibrate_only_caps()).unwrap_err();
@@ -1130,7 +1144,7 @@ mod tests {
     fn plan_refuses_presets_where_the_provider_has_none() {
         let intent = OutputIntent::Preset(PresetIntent {
             name: "pulse".to_string(),
-            time_sec: 5,
+            time_ms: 5,
             toy: Some("buttplug:0".to_string()),
         });
         let error = decide_plan(&armed(), &intent, &vibrate_only_caps()).unwrap_err();
@@ -1139,7 +1153,7 @@ mod tests {
         // allowlist is checked before provider support, as on Lovense.
         let intent = OutputIntent::Preset(PresetIntent {
             name: "custom-thing".to_string(),
-            time_sec: 5,
+            time_ms: 5,
             toy: None,
         });
         let error = decide_plan(&armed(), &intent, &vibrate_only_caps()).unwrap_err();
@@ -1152,7 +1166,7 @@ mod tests {
             features: "r".to_string(),
             interval_ms: 500,
             strengths: vec![5],
-            time_sec: 5,
+            time_ms: 5,
             toy: Some("buttplug:0".to_string()),
         });
         let error = decide_plan(&armed(), &intent, &vibrate_only_caps()).unwrap_err();
@@ -1178,11 +1192,11 @@ mod tests {
 #[cfg(test)]
 mod step2_tests {
     use super::*;
-    fn intent(action: &str, strength: i64, time_sec: i64) -> OutputIntent {
+    fn intent(action: &str, strength: i64, time_ms: i64) -> OutputIntent {
         OutputIntent::Function(FunctionIntent {
             feature: action.into(),
             strength,
-            time_sec,
+            time_ms,
             toy: None,
         })
     }
@@ -1247,7 +1261,7 @@ mod step2_tests {
     #[test]
     fn newest_actions_refuse_unreported_support_and_unbounded_duration() {
         for action in ["Depth", "Stroke"] {
-            for time in [0, 3601] {
+            for time in [0, 3_600_001] {
                 assert_eq!(
                     decide_plan(
                         &snapshot(20),
@@ -1639,7 +1653,7 @@ pub fn decide_score(
                     let intent = OutputIntent::Function(FunctionIntent {
                         feature: segment.action.clone(),
                         strength: segment.level,
-                        time_sec: segment.duration,
+                        time_ms: segment.duration.saturating_mul(1_000),
                         toy: Some(selector.clone()),
                     });
                     match decide_plan(snapshot, &intent, caps) {
@@ -1665,4 +1679,96 @@ pub fn decide_score(
         ));
     }
     Ok(planned)
+}
+
+#[cfg(test)]
+mod subsecond_tests {
+    use super::*;
+
+    fn snapshot() -> GateSnapshot {
+        GateSnapshot {
+            armed: true,
+            target_configured: true,
+            ceiling: 20,
+        }
+    }
+
+    #[test]
+    fn subsecond_function_duration_passes_the_gate_intact() {
+        let intent = OutputIntent::Function(FunctionIntent {
+            feature: "Vibrate".into(),
+            strength: 5,
+            time_ms: 250,
+            toy: None,
+        });
+        let Decision::Allow {
+            body, effective, ..
+        } = decide(&snapshot(), &intent)
+        else {
+            panic!("a 250 ms function must be allowed");
+        };
+        // The wire renders the exact decimal; the report carries the
+        // gate's own unit, unrounded.
+        assert_eq!(body["timeSec"], json!(0.25));
+        assert_eq!(effective["time_ms"], 250);
+    }
+
+    #[test]
+    fn subsecond_pattern_duration_passes_the_gate_intact() {
+        let intent = OutputIntent::Pattern(PatternIntent {
+            features: "v".into(),
+            interval_ms: 500,
+            strengths: vec![5],
+            time_ms: 250,
+            toy: None,
+        });
+        let Decision::Allow { body, .. } = decide(&snapshot(), &intent) else {
+            panic!("a 250 ms pattern must be allowed");
+        };
+        assert_eq!(body["timeSec"], json!(0.25));
+    }
+
+    #[test]
+    fn duration_bounds_are_the_same_bounds_in_milliseconds() {
+        for (time_ms, renders) in [
+            (1_i64, json!(0.001)),
+            (10_000, json!(10)),
+            (TIME_MS_MAX, json!(3600)),
+        ] {
+            let intent = OutputIntent::Function(FunctionIntent {
+                feature: "Vibrate".into(),
+                strength: 5,
+                time_ms,
+                toy: None,
+            });
+            let Decision::Allow { body, .. } = decide(&snapshot(), &intent) else {
+                panic!("time_ms {time_ms} must be allowed");
+            };
+            // Whole seconds render as integers, byte-identical to
+            // the whole-second gate; finer durations render exactly.
+            assert_eq!(body["timeSec"], renders, "time_ms {time_ms}");
+        }
+        for time_ms in [0_i64, -250, TIME_MS_MAX + 1] {
+            let intent = OutputIntent::Function(FunctionIntent {
+                feature: "Vibrate".into(),
+                strength: 5,
+                time_ms,
+                toy: None,
+            });
+            let error = decide_plan(&snapshot(), &intent, &TargetCaps::lovense()).unwrap_err();
+            assert_eq!(error.code, ErrorCode::RequestInvalid, "time_ms {time_ms}");
+        }
+    }
+
+    #[test]
+    fn over_ceiling_with_a_subsecond_duration_still_refuses() {
+        let intent = OutputIntent::Function(FunctionIntent {
+            feature: "Vibrate".into(),
+            strength: 21,
+            time_ms: 250,
+            toy: None,
+        });
+        let error = decide_plan(&snapshot(), &intent, &TargetCaps::lovense()).unwrap_err();
+        assert_eq!(error.code, ErrorCode::OverCeiling);
+    }
 }

@@ -44,6 +44,10 @@ pub const QUANTUM_MS: u64 = 10;
 /// A held feature level is re-sent this often so a device's own
 /// time-out (the Lovense `timeSec` of 1 s) never lapses mid-hold.
 pub const FEATURE_REFRESH_MS: u64 = 750;
+/// Duration of each feature-lane emission, milliseconds: the
+/// refresh vehicle — it must exceed [`FEATURE_REFRESH_MS`] so a
+/// held feature never lapses between refreshes.
+pub const FEATURE_TIME_MS: i64 = 1_000;
 /// Most events one tick accepts from outside.
 pub const EVENTS_PER_TICK_MAX: usize = 32;
 
@@ -798,7 +802,7 @@ pub fn gate_proposed(
             let intent = OutputIntent::Function(FunctionIntent {
                 feature: (*feature).to_string(),
                 strength,
-                time_sec: 1,
+                time_ms: FEATURE_TIME_MS,
                 toy: Some(selector(d)),
             });
             let plan = decide_plan(snapshot, &intent, &d.caps())?;

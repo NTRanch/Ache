@@ -102,7 +102,7 @@ optional:
    expect a trip, by design.
 6. **No resume.** A watchdog trip, a session drop, and shutdown
    each zero output and latch off. A reconnect resumes nothing.
-7. **Bounded durations only.** Durations run 1..=3600 s.
+7. **Bounded durations only.** Tool-surface durations run 1..=3600 s; the gate's own unit is milliseconds (1..=3_600_000 ms), and a game `pulse` may shape its duration in milliseconds (`duration_ms`). Zero — indefinite output — does not exist at any surface.
    Indefinite output does not exist in this server, on any
    provider; no tool can emit the wire's `timeSec: 0`.
 8. **Capabilities bind.** Devices report capabilities as data

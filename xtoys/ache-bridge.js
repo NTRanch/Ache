@@ -17,7 +17,7 @@
 //
 // THE CONTRACT (ache → script, JSON objects with an `action` key)
 //   ache_probe        { probe }                       → answer ache_probe_reply
-//   ache_function     { device, feature, strength, seconds }
+//   ache_function     { device, feature, strength, duration_ms }
 //   ache_pattern_step { device, feature, strength }
 //   ache_stop         { stop, device? }               → zero + answer ache_stop_ack
 //   ache_heartbeat    {}
@@ -29,7 +29,7 @@
 // - Strengths arrive as 0..100 percents, already gated by ache's
 //   pure decide() gate (armed, ceiling-checked, duration-bounded).
 //   The script applies them as-is; it never invents output.
-// - Every function carries `seconds`: the block auto-zeroes at
+// - Every function carries `duration_ms`: the block auto-zeroes at
 //   expiry even if ache dies mid-command (defence in depth — ache
 //   also schedules its own stop).
 // - Heartbeat dead-man: while any output is active, if ache's
@@ -157,9 +157,11 @@ function createBridge(adapter, toys) {
       live.delete(toy.slug);
       return;
     }
-    const seconds = Math.max(1, message.seconds | 0);
+    // Messages from this ache carry `duration_ms`; a `seconds`
+    // field is honoured as a fallback for older senders.
+    const durationMs = Math.max(1, message.duration_ms ?? (message.seconds ?? 1) * 1000);
     live.set(toy.slug, {
-      expiry: adapter.now() + seconds * 1000,
+      expiry: adapter.now() + durationMs,
       stepDriven: false,
       lastCommand: adapter.now(),
     });

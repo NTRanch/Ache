@@ -863,11 +863,11 @@ mod tests {
         }
     }
 
-    fn intent(action: &str, strength: i64, time_sec: i64, toy: &str) -> OutputIntent {
+    fn intent(action: &str, strength: i64, time_ms: i64, toy: &str) -> OutputIntent {
         OutputIntent::Function(FunctionIntent {
             feature: action.into(),
             strength,
-            time_sec,
+            time_ms,
             toy: Some(toy.into()),
         })
     }
@@ -1085,7 +1085,7 @@ mod tests {
         // credential merge must not reshape anything.
         let plan = decide_plan(
             &snapshot(),
-            &intent("Vibrate", 15, 3, "fixture-lush"),
+            &intent("Vibrate", 15, 3_000, "fixture-lush"),
             &caps,
         )
         .unwrap();
@@ -1100,7 +1100,7 @@ mod tests {
         assert_eq!(
             decide_plan(
                 &snapshot(),
-                &intent("Vibrate", 99, 3, "fixture-lush"),
+                &intent("Vibrate", 99, 3_000, "fixture-lush"),
                 &caps,
             )
             .unwrap_err()

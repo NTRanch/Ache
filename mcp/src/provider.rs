@@ -853,11 +853,11 @@ mod step2_tests {
             ceiling: 20,
         }
     }
-    fn intent(action: &str, strength: i64, time_sec: i64) -> OutputIntent {
+    fn intent(action: &str, strength: i64, time_ms: i64) -> OutputIntent {
         OutputIntent::Function(FunctionIntent {
             feature: action.into(),
             strength,
-            time_sec,
+            time_ms,
             toy: None,
         })
     }
@@ -1016,7 +1016,7 @@ mod step2_tests {
             for bad in [
                 intent(binding.action, -1, 5),
                 intent(binding.action, 1, 0),
-                intent(binding.action, 1, 3601),
+                intent(binding.action, 1, 3_600_001),
             ] {
                 let a = decide_plan(&snapshot(), &bad, &TargetCaps::lovense()).unwrap_err();
                 let b = decide_plan(&snapshot(), &bad, &caps).unwrap_err();
@@ -1101,7 +1101,7 @@ mod for_her_tests {
         OutputIntent::Function(FunctionIntent {
             feature: feature.into(),
             strength,
-            time_sec: 30,
+            time_ms: 30,
             toy: Some("buttplug:7".into()),
         })
     }
@@ -1294,7 +1294,7 @@ mod for_her_tests {
             features: "s".into(),
             interval_ms: 250,
             strengths: vec![4, 12, 18, 9],
-            time_sec: 10,
+            time_ms: 10,
             toy: Some("buttplug:7".into()),
         });
         let fredorch = fredorch();
@@ -1356,7 +1356,7 @@ mod growth_batch1_tests {
         OutputIntent::Function(FunctionIntent {
             feature: action.into(),
             strength: 10,
-            time_sec: 5,
+            time_ms: 5,
             toy: None,
         })
     }

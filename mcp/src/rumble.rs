@@ -27,7 +27,7 @@
 //!   receive clock, never the source's) decays to 0.
 //! - **Emission**: only at the tick (`tick_ms`, 100..=1000, default
 //!   100 — GHR's packet gap), only through `decide()`, each output a
-//!   bounded `time_sec` = [`OUTPUT_TIME_SEC`] function, refreshed
+//!   bounded `time_ms` = [`OUTPUT_TIME_MS`] function, refreshed
 //!   before it lapses while it holds.
 //! - **Refusals**, each by name ([`Refusal::name`]): `rumble_disabled`,
 //!   `malformed_event`, `unregistered_source`, `value_out_of_range`,
@@ -50,10 +50,11 @@ pub const SILENCE_DECAY_MS: u64 = 500;
 pub const TICK_MS_DEFAULT: u64 = 100;
 pub const TICK_MS_MIN: u64 = 100;
 pub const TICK_MS_MAX: u64 = 1_000;
-/// Duration of each emitted function output, seconds: the smallest
-/// bounded duration the gate allows, so a dead router stops the toy
-/// within a second on its own.
-pub const OUTPUT_TIME_SEC: i64 = 1;
+/// Duration of each emitted function output, milliseconds: the
+/// refresh vehicle, so a dead router stops the toy within a second
+/// on its own. Rumble carries no shaped durations — its events have
+/// no duration field; this is the held-output vehicle only.
+pub const OUTPUT_TIME_MS: i64 = 1_000;
 /// A held nonzero output is re-emitted at least this often, so it
 /// never lapses while the source still holds it.
 pub const REFRESH_MS: u64 = 500;

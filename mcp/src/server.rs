@@ -436,7 +436,7 @@ impl Server {
                 let intent = FunctionIntent {
                     feature: required_string(&args, "feature")?,
                     strength: required_int(&args, "strength")?,
-                    time_sec: required_int(&args, "time_sec")?,
+                    time_ms: required_int(&args, "time_sec")?.saturating_mul(1_000),
                     toy: optional_string(&args, "toy")?,
                 };
                 Ok(self.run_output(OutputIntent::Function(intent), device.as_deref())?)
@@ -459,7 +459,7 @@ impl Server {
                     features: optional_string(&args, "features")?.unwrap_or_default(),
                     interval_ms: required_int(&args, "interval_ms")?,
                     strengths: required_int_list(&args, "strengths")?,
-                    time_sec: required_int(&args, "time_sec")?,
+                    time_ms: required_int(&args, "time_sec")?.saturating_mul(1_000),
                     toy: optional_string(&args, "toy")?,
                 };
                 Ok(self.run_output(OutputIntent::Pattern(intent), device.as_deref())?)
@@ -470,7 +470,7 @@ impl Server {
                 let device = optional_string(&args, "device")?;
                 let intent = PresetIntent {
                     name: required_string(&args, "name")?,
-                    time_sec: required_int(&args, "time_sec")?,
+                    time_ms: required_int(&args, "time_sec")?.saturating_mul(1_000),
                     toy: optional_string(&args, "toy")?,
                 };
                 Ok(self.run_output(OutputIntent::Preset(intent), device.as_deref())?)
@@ -714,7 +714,7 @@ impl Server {
             "armed": false,
             "output_active": false,
             "stop_sent": stop_sent,
-            "effective": { "action": "Stop", "strength": 0, "time_sec": 0, "toy": "" },
+            "effective": { "action": "Stop", "strength": 0, "time_ms": 0, "toy": "" },
         }))
     }
 
@@ -1016,7 +1016,7 @@ impl Server {
                                 return;
                             }
                         }
-                        let AllowedOutput::Function { time_sec, .. } = plan else {
+                        let AllowedOutput::Function { time_ms, .. } = plan else {
                             unreachable!()
                         };
                         let cancelled = run.cancelled.lock().unwrap();
@@ -1024,7 +1024,7 @@ impl Server {
                             .wake
                             .wait_timeout_while(
                                 cancelled,
-                                Duration::from_secs(*time_sec as u64),
+                                Duration::from_millis(*time_ms as u64),
                                 |cancelled| !*cancelled,
                             )
                             .unwrap();
@@ -1505,7 +1505,7 @@ impl Server {
             OutputIntent::Function(FunctionIntent {
                 feature: output.function.clone(),
                 strength: output.strength,
-                time_sec: rumble::OUTPUT_TIME_SEC,
+                time_ms: rumble::OUTPUT_TIME_MS,
                 toy: None,
             }),
             &target,
@@ -1639,7 +1639,7 @@ impl Server {
             OutputIntent::Function(FunctionIntent {
                 feature: output.function.clone(),
                 strength: output.strength,
-                time_sec: game::OUTPUT_TIME_SEC,
+                time_ms: output.duration_ms,
                 toy: None,
             }),
             &target,
@@ -1949,42 +1949,38 @@ fn plan_effective(plan: &AllowedOutput) -> Value {
         AllowedOutput::Function {
             feature,
             strength,
-            time_sec,
+            time_ms,
             toy,
             ..
         } => json!({
             "feature": feature,
             "strength": strength,
-            "time_sec": time_sec,
+            "time_ms": time_ms,
             "device": toy,
         }),
         AllowedOutput::Pattern {
             features,
             interval_ms,
             strengths,
-            time_sec,
+            time_ms,
             toy,
             ..
         } => json!({
             "features": features,
             "interval_ms": interval_ms,
             "strengths": strengths,
-            "time_sec": time_sec,
+            "time_ms": time_ms,
             "device": toy,
         }),
-        AllowedOutput::Preset {
-            name,
-            time_sec,
-            toy,
-        } => json!({
+        AllowedOutput::Preset { name, time_ms, toy } => json!({
             "name": name,
-            "time_sec": time_sec,
+            "time_ms": time_ms,
             "device": toy,
         }),
         AllowedOutput::Stop => json!({
             "action": "Stop",
             "strength": 0,
-            "time_sec": 0,
+            "time_ms": 0,
             "device": "",
         }),
     }
@@ -3366,7 +3362,7 @@ mod tests {
         let functions = xtoys_functions(&fake);
         assert_eq!(functions.len(), 1);
         assert_eq!(functions[0]["strength"], 50);
-        assert_eq!(functions[0]["seconds"], 5);
+        assert_eq!(functions[0]["duration_ms"], 5_000);
         let (stopped, is_error) = payload(&call(&server, "lovense_stop", json!({})));
         assert!(!is_error);
         assert_eq!(stopped["stop_sent"], true);
@@ -4486,7 +4482,7 @@ mod score_tests {
                 log.push(AllowedOutput::Function {
                     feature: "Vibrate".into(),
                     strength: 0,
-                    time_sec: 1,
+                    time_ms: 1_000,
                     toy: device.id,
                     clamped: false,
                 });
@@ -4597,7 +4593,7 @@ mod score_tests {
         let intent = OutputIntent::Function(FunctionIntent {
             feature: "Vibrate".into(),
             strength: 4,
-            time_sec: 2,
+            time_ms: 2_000,
             toy: Some(part.device.clone()),
         });
         let expected = decide_plan(&server.snapshot(), &intent, &devices()[0].caps()).unwrap();
@@ -4627,7 +4623,7 @@ mod score_tests {
             &OutputIntent::Function(FunctionIntent {
                 feature: "Vibrate".into(),
                 strength: 4,
-                time_sec: 2,
+                time_ms: 2_000,
                 toy: Some("mock-toy-1".into()),
             }),
             &devices()[0].caps(),
@@ -4779,7 +4775,7 @@ mod score_tests {
                     OutputIntent::Function(FunctionIntent {
                         feature: "Vibrate".into(),
                         strength: 2,
-                        time_sec: 1,
+                        time_ms: 1_000,
                         toy: None
                     }),
                     None
@@ -4992,7 +4988,7 @@ mod rumble_tests {
         AllowedOutput::Function {
             feature: "Vibrate".into(),
             strength,
-            time_sec: rumble::OUTPUT_TIME_SEC,
+            time_ms: rumble::OUTPUT_TIME_MS,
             toy: toy.into(),
             clamped: false,
         }
@@ -5843,7 +5839,7 @@ mod game_tests {
         AllowedOutput::Function {
             feature: feature.into(),
             strength,
-            time_sec: game::OUTPUT_TIME_SEC,
+            time_ms: game::OUTPUT_TIME_MS,
             toy: "buttplug:1".into(),
             clamped: false,
         }
@@ -6140,5 +6136,95 @@ mod game_tests {
             "held game state survived the score teardown"
         );
         assert_eq!(executed.lock().unwrap().len(), before);
+    }
+
+    // --- sub-second pulse shaping (Owner ruling 2026-12-02) -----------
+
+    fn line_ms(kind: &str, name: &str, value: f64, t_ms: u64, duration_ms: u64) -> String {
+        format!(
+            r#"{{"spec":"ache.game/v1","source":"beat-game","kind":"{kind}","name":"{name}","value":{value},"t_ms":{t_ms},"duration_ms":{duration_ms}}}"#
+        )
+    }
+
+    fn func_ms(feature: &str, strength: i64, time_ms: i64) -> AllowedOutput {
+        AllowedOutput::Function {
+            feature: feature.into(),
+            strength,
+            time_ms,
+            toy: "buttplug:1".into(),
+            clamped: false,
+        }
+    }
+
+    #[test]
+    fn subsecond_pulse_emits_with_its_shaped_duration_through_the_gate() {
+        let (server, executed) = armed_rig(100);
+        server
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line_ms("pulse", "hit", 0.5, 2, 250), 0)
+            .unwrap();
+        assert!(executed.lock().unwrap().is_empty(), "ingest never sends");
+        let report = server.game_tick(0).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0]["gate"]["decision"], "allow");
+        assert_eq!(report[0]["effective"]["time_ms"], 250);
+        assert_eq!(*executed.lock().unwrap(), vec![func_ms("Vibrate", 10, 250)]);
+        assert!(server.output_active());
+    }
+
+    #[test]
+    fn subsecond_pulse_over_the_ceiling_still_refuses_outright() {
+        // Router level: over the source's registered ceiling, the
+        // shaped event is refused at ingest by name.
+        let (server, executed) = armed_rig(50);
+        let error = server
+            .game_ingest(&line_ms("pulse", "hit", 0.51, 1, 250), 0)
+            .unwrap_err();
+        assert!(error.message.contains("over_ceiling"), "{}", error.message);
+        assert!(server.game_tick(0).unwrap().is_empty());
+        assert!(executed.lock().unwrap().is_empty());
+        // Gate level: inside the source ceiling but over the
+        // operator's intensity ceiling, decide() refuses the shaped
+        // emission outright — zero commands, nothing clamped.
+        let (server, executed) = rig(Config {
+            intensity_ceiling: 5,
+            game: game_config(100),
+            ..Config::default()
+        });
+        server.arm().unwrap();
+        server
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line_ms("pulse", "hit", 1.0, 2, 250), 0)
+            .unwrap();
+        let report = server.game_tick(0).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0]["gate"]["decision"], "deny");
+        assert_eq!(report[0]["error"]["code"], "over_ceiling");
+        assert!(executed.lock().unwrap().is_empty());
+        assert!(!server.output_active());
+    }
+
+    #[test]
+    fn subsecond_pulse_while_disarmed_produces_silence() {
+        let (server, executed) = rig(Config {
+            game: game_config(100),
+            ..Config::default()
+        });
+        server
+            .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line_ms("pulse", "hit", 1.0, 2, 250), 0)
+            .unwrap();
+        let report = server.game_tick(0).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0]["gate"]["decision"], "deny");
+        assert_eq!(report[0]["error"]["code"], "not_armed");
+        assert!(executed.lock().unwrap().is_empty());
+        assert!(!server.output_active());
     }
 }

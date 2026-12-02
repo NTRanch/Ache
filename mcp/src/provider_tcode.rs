@@ -684,7 +684,7 @@ mod tests {
         let plan = AllowedOutput::Function {
             feature: "Vibrate".into(),
             strength: 5,
-            time_sec: 1,
+            time_ms: 1,
             toy: TCODE_DEVICE_ID.into(),
             clamped: false,
         };
