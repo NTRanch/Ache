@@ -34,6 +34,10 @@ someone deliberately arms a session, and every output passes
 the `decide()` gate. The local routes stay on your own
 machine; the cloud routes exist only if you opt in.
 
+<p align="center">
+  <img src="docs/ache-hero-lana.png" alt="Ache — Lana, ache's guide, scratching an itch with a powered back scratcher" width="100%">
+</p>
+
 <details>
 <summary>**Start here**</summary>
 
