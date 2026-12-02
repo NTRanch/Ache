@@ -1,5 +1,5 @@
 {
-  description = "ache - unified haptics MCP stdio server (Lovense Standard API + embedded Buttplug)";
+  description = "ache - a unified haptics MCP server over stdio (Lovense Standard API + embedded Buttplug)";
 
   inputs.nixpkgs.url = "github:NixOS/nixpkgs/nixos-unstable";
 

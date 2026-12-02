@@ -39,8 +39,9 @@ use crate::server::{self, SERVER_NAME, SERVER_VERSION, Server};
 /// The handshake instructions text, carried over from the
 /// pre-migration server's `initialize` result; the gate clause was
 /// reworded 2026-11-29 when the Owner ruling made over-ceiling
-/// requests a refusal instead of a clamp.
-const INSTRUCTIONS: &str = "ache — unified haptics: Lovense local Game Mode, an \
+/// requests a refusal instead of a clamp; the lead descriptor was
+/// aligned to the unified-haptics framing of record 2026-12-01.
+const INSTRUCTIONS: &str = "ache — a unified haptics MCP server: Lovense local Game Mode, an \
     embedded Buttplug server, and the opt-in Lovense Server API provider \
     behind one surface. Tools: lovense_status, \
     lovense_toys, lovense_arm, lovense_disarm, lovense_function, \
