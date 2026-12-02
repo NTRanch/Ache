@@ -13,8 +13,9 @@
 Ache is a unified haptics MCP server: one gated tool surface for
 using toys to satisfy your ache.
 
+<div align="center">
 <details>
-<summary>**Quickstart**</summary>
+<summary><strong>Quickstart</strong></summary>
 
 > **Work in progress.** Ache is under active development. Expect
 > rough edges, and expect the configuration surface to change
@@ -97,36 +98,52 @@ A scripted end-to-end smoke over the mock transport ships in
 `mcp/scripts/stdio-smoke.sh`.
 
 </details>
+</div>
+<div align="center">
 <details>
-<summary>**About ache**</summary>
+<summary><strong>About ache</strong></summary>
 
-- **What it is** — a stdio MCP server (`ache`, in
+- <strong>What it is</strong> — a stdio MCP server (`ache`, in
   [`mcp/`](mcp/README.md)) that speaks for every route below
   behind a single tool surface. It contains no credentials.
-- **What it connects** — Lovense toys over the Standard API
+
+<hr>
+
+- <strong>What it connects</strong> — Lovense toys over the Standard API
   local Game Mode route, devices over the embedded Buttplug.io
   provider, and two opt-in cloud routes: the Lovense Server API
   and the XToys webhook route. TCode multi-axis devices (SR6 /
   OSR2 / SSR1) are driven through the program engine.
-- **The safety model** — the master switch starts off and
+
+<hr>
+
+- <strong>The safety model</strong> — the master switch starts off and
   nothing moves until a session is deliberately armed with
   `lovense_arm`. Every output passes the one pure `decide()`
   gate, and a strength above the configured ceiling is refused
   outright — never silently clamped down and sent. `lovense_stop`
   zeroes every device on every provider and is always available.
-- **Lana** — ache's guide and companion. Her room is the ache
+
+<hr>
+
+- <strong>Lana</strong> — ache's guide and companion. Her room is the ache
   GUI, and she walks you through the catalogue, the trial
   sessions, and the lexicon. She is passionate about people
   enjoying their toys, with consent and privacy at the forefront
   of everything she does: the local routes stay on your own
   machine, and the cloud routes exist only if you opt in.
-- **Work in progress** — ache is under active development;
+
+<hr>
+
+- <strong>Work in progress</strong> — ache is under active development;
   expect rough edges and changing configuration. See the
   Quickstart below.
 
 </details>
+</div>
+<div align="center">
 <details>
-<summary>**Start here**</summary>
+<summary><strong>Start here</strong></summary>
 
 - [mcp/README.md](mcp/README.md): ache, the unified haptics MCP
   server — its safety contract, tool surface, and configuration.
@@ -147,8 +164,10 @@ A scripted end-to-end smoke over the mock transport ships in
   CumPartment), with what a game takes from each.
 
 </details>
+</div>
+<div align="center">
 <details>
-<summary>**Roadmap**</summary>
+<summary><strong>Roadmap</strong></summary>
 
 - **Now — v1.0.0 (live on crates.io).** The unified gated server:
   Lovense Standard API (local Game Mode route) + embedded Buttplug
@@ -183,8 +202,10 @@ A scripted end-to-end smoke over the mock transport ships in
   hardware last and gated, per [TESTING.md](TESTING.md).
 
 </details>
+</div>
+<div align="center">
 <details>
-<summary>**Toy coverage**</summary>
+<summary><strong>Toy coverage</strong></summary>
 
 ache covers the full Lovense catalog below. One honesty rule governs
 the whole table: Lovense publishes no static per-toy function list —
@@ -252,7 +273,7 @@ modelling vibration only on BLE, its suction reporting on the GM
 routes instead.
 
 <details>
-<summary>**Other brands over BLE (embedded Buttplug provider)**</summary>
+<summary><strong>Other brands over BLE (embedded Buttplug provider)</strong></summary>
 
 Any device in the pinned Buttplug device config (12.0.1) is driven
 through its raw outputs: vibrate → Vibrate, rotate → Rotate,
@@ -313,8 +334,10 @@ Still refused, by class:
 
 </details>
 </details>
+</div>
+<div align="center">
 <details>
-<summary>**The Lovense surfaces, and which ones are ours**</summary>
+<summary><strong>The Lovense surfaces, and which ones are ours</strong></summary>
 
 Lovense publishes several unrelated API families. Keeping them
 straight is most of the work:
@@ -350,8 +373,10 @@ straight is most of the work:
    apps. Not currently planned; noted for completeness.
 
 </details>
+</div>
+<div align="center">
 <details>
-<summary>**Credentials**</summary>
+<summary><strong>Credentials</strong></summary>
 
 Developer credentials (token, key, IV) live in the studio password
 store under `lovense/ntr/` and are referenced by path only. They are
@@ -359,8 +384,10 @@ never committed to this repo, never pasted into issues or chat, and
 are used only by the server-side flows that require them.
 
 </details>
+</div>
+<div align="center">
 <details>
-<summary>**Official documentation**</summary>
+<summary><strong>Official documentation</strong></summary>
 
 - Media Sync / Pattern Editor:
   https://developer.lovense.com/docs/media-sync.html
@@ -376,8 +403,11 @@ are used only by the server-side flows that require them.
   (mdBook source in `book/`): [book/src/introduction.md](book/src/introduction.md)
 
 </details>
+</div>
+<div align="center">
 <details>
-<summary>**License**</summary>
+<summary><strong>License</strong></summary>
 
 Apache-2.0. See [LICENSE](LICENSE).
 </details>
+</div>
