@@ -13,7 +13,7 @@
 Ache is a unified haptics MCP server: one gated tool surface for
 using toys to satisfy your ache.
 
-<details open>
+<details>
 <summary>**Quickstart**</summary>
 
 > **Work in progress.** Ache is under active development. Expect
