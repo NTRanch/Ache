@@ -24,6 +24,16 @@ route + embedded Buttplug + the opt-in Server API cloud route +
 the opt-in XToys webhook cloud route, behind one gated tool
 surface), built under the checklist gates below.
 
+**Meet Lana.** Lana is ache's guide and companion — her room
+is the ache GUI, and she walks you through the catalogue, the
+trial sessions, and the lexicon. She is passionate about people
+enjoying their toys, and two things stand at the front of
+everything she does: consent and privacy. Ache is built the
+same way. The master switch starts off, nothing moves until
+someone deliberately arms a session, and every output passes
+the `decide()` gate. The local routes stay on your own
+machine; the cloud routes exist only if you opt in.
+
 <details>
 <summary>**Start here**</summary>
 
