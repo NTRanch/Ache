@@ -4,7 +4,7 @@
 
 # Ache
 [![crates.io](https://img.shields.io/crates/v/ache.svg)](https://crates.io/crates/ache)
-[![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.NTRanch%2Fache-1.2.0-blue)](https://registry.modelcontextprotocol.io/v0/servers/io.github.NTRanch%2Fache/versions/latest)
+[![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.NTRanch%2Fache-1.2.0-blue)](https://registry.modelcontextprotocol.io/?search=io.github.NTRanch%2Fache)
 
 *More than scratches your "itch"*
 
