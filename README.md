@@ -22,6 +22,8 @@ using toys to satisfy your ache.
 > between releases — when it does, this Quickstart and the
 > [configuration reference](docs/configuration.md) change with it.
 
+For agents: [ache-haptics skill](skills/ache-haptics/SKILL.md)
+
 <details>
 <summary><strong>Install</strong></summary>
 
