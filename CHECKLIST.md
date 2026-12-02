@@ -48,7 +48,7 @@ review work.
 
 ## Phase 2 — Surface decisions (record outcomes in this file)
 
-- [ ] STROBE (Windows, Unity): stay on the Standard API local Game
+- [ ] Game integration (Windows, Unity): stay on the Standard API local Game
       Mode bridge, adopt the Unity Windows Bluetooth plugin, adopt
       the Dongle plugin, or layer (bridge for Remote users, plugin
       for direct Bluetooth)? Decision inputs: Phase 3 evaluation.
@@ -118,7 +118,7 @@ premise corrected on main at c033872): exactly 2 tools — SendFunctions
 (hardcodes Vibrate:10 for 2 s to all toys) and SendStopFunction() —
 with no safety contract. Our rationale is the safety-contract
 differentiation. The cloud-route community server uses the token route
-already rejected for STROBE in Phase 2's surface notes.
+already rejected for game integration in Phase 2's surface notes.
 
 - [x] S0: brief accepted (MCP-BRIEF.md) and this phase recorded.
       (2026-10-21, pushed at 7b2a697.)

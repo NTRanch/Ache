@@ -127,7 +127,7 @@ stops and the failure is written up before any retry.
 
 ## Rung 5 — Server-side credential flows (parallel track)
 
-Independent of STROBE's route; validates the credentials stored at
+Independent of any game's route; validates the credentials stored at
 `lovense/ntr/` in a throwaway harness, never in the game plugin.
 
 - Request a QR code from the Lovense API using the developer
@@ -159,7 +159,7 @@ Per CHECKLIST.md Phase 3, in a throwaway copy of the project:
 
 ## What not to do
 
-- Do not test STROBE through the cloud server route. It was
+- Do not test game integration through the cloud server route. It was
   rejected on latency and token-custody grounds, and testing there
   measures Lovense's servers more than our code.
 - Do not treat a successful demo call as a passed rung. Rungs pass

@@ -45,7 +45,7 @@ Community work also exists:
   contract.
 - "Lovense Cloud MCP" (Glama listing) — a Cloudflare Workers
   bridge over the Lovense cloud route with a developer token.
-  That route was already evaluated and rejected for STROBE on
+  That route was already evaluated and rejected for game integration on
   latency and token-custody grounds.
 - Buttplug-ecosystem MCP servers (chiefautism's buttplug-mcp;
   the mcpstore buttplug-mcp, whose own listing calls the current

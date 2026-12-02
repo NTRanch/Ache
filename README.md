@@ -4,11 +4,16 @@
 
 # ache — unified haptics, by Nice Thoughts Ranch
 [![crates.io](https://img.shields.io/crates/v/ache.svg)](https://crates.io/crates/ache)
+[![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.NTRanch%2Fache-1.2.0-blue)](https://registry.modelcontextprotocol.io/v0/servers/io.github.NTRanch%2Fache/versions/latest)
 
 Home of **ache**, Nice Thoughts Ranch's unified haptics MCP
-server, and of the Lovense integration work around it: the
-studio's presence in the Lovense App Gallery, toy integration
-for STROBE, and media-sync research for future interactive media.
+server: a way to interact with and use toys to satisfy your
+ache. One gated tool surface speaks for the Lovense routes,
+the embedded Buttplug.io provider, and the opt-in XToys
+webhook route. The repo also holds the integration work
+around the server: the studio's presence in the Lovense App
+Gallery, and media-sync research for future interactive
+media.
 
 This is a planning and integration repo. It contains no credentials.
 Its production code is the MCP server in [`mcp/`](mcp/README.md) —
@@ -36,7 +41,7 @@ surface), built under the checklist gates below.
   catalog (24 devices with product pages).
 - [EXAMPLES.md](EXAMPLES.md): three Lovense games read as design
   references (Projekt Melody, Iced Coffee with Breastmilk,
-  CumPartment), with what STROBE takes from each.
+  CumPartment), with what a game takes from each.
 
 </details>
 <details>
@@ -48,8 +53,9 @@ surface), built under the checklist gates below.
   gate. 10 tools.
 - **In release prep — v1.1.0.** *Symphony*, the multi-toy score
   layer: per-device parts planned through the same gate, concurrent
-  dispatch, one ensemble latching stop. Plus the MCP Registry
-  listing under `io.github.NTRanch/ache`.
+  dispatch, one ensemble latching stop. The MCP Registry
+  listing under `io.github.NTRanch/ache` is live (Registry
+  version 1.2.0, published 2026-11-18).
 - **In development.** An optional Server API provider for true
   internet remote play — off by default, behind the same gate,
   developer token held in the user's password store, QR pairing as
@@ -57,6 +63,16 @@ surface), built under the checklist gates below.
 - **In production.** A live interactive demo: an animated performer
   whose reactions are driven in real time through ache, with
   genuine live device switching between toys on screen.
+- **Planned — game support with devices.** Games integrating
+  ache directly, so in-game events drive devices through the
+  same gated tool surface. The work starts from a game-side
+  bridge or consumer of ache's tools; the design references
+  in [EXAMPLES.md](EXAMPLES.md) are the research base
+  (connection UX, capability reads, mapped output envelopes).
+- **Design stage — game and media sync.** Extending the
+  media-sync research toward game sync: what an
+  event-to-device mapping layer owes the gate (ceilings,
+  latching stop, watchdog) before any title builds on it.
 - **Design stage.** Muse Gadgets: a physical stop button and an
   e-ink status surface for the gate's state (armed, ceiling,
   watchdog) — hardware witnesses to the contract, not decorations.
@@ -202,11 +218,11 @@ straight is most of the work:
 
 1. **Standard API (Game Mode, local LAN).** The game talks directly
    to the Lovense Remote app on the player's network. This is
-   STROBE's integration route; a gated bridge implementation already
+   the game-integration route; a gated bridge implementation already
    exists in the STROBE project (master toggle defaults off, output
    clamped in the bridge, stop is first-class). The server route of
    the Standard API (commands relayed through Lovense's cloud with a
-   developer token) was evaluated and rejected for STROBE on latency
+   developer token) was evaluated and rejected for game integration on latency
    and token-custody grounds. For ache itself the posture was later
    amended (D-1451): ache's Server API provider implements the server
    route behind the same gate, opt-in and off by default, with the
@@ -225,7 +241,7 @@ straight is most of the work:
    Android, iOS, Windows Bluetooth, USB Dongle, Mac), an Unreal
    Remote plugin, a Windows BLE DLL for C/C++/C#, and a Ren'Py
    plugin. The Unity Windows and Dongle plugins are the evaluation
-   candidates for STROBE's Windows build; see DOCS-NOTES.md for the
+   candidates for a game's Windows build; see DOCS-NOTES.md for the
    capability matrix.
 5. **Native SDKs.** iOS, Android, and Windows SDKs for standalone
    apps. Not currently planned; noted for completeness.

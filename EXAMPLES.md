@@ -2,7 +2,7 @@
 
 Three games read as design references on 2026-10-20 (the two
 Lovense game pages via browser; the itch.io page directly). Each
-entry records what the page actually states, what STROBE can take
+entry records what the page actually states, what a game can take
 from it, and what the page does not show. Pages describe
 marketing, not implementations: none of the three describes what
 drives toy output in game, so none is evidence about sync design.
@@ -27,14 +27,15 @@ What the page states:
 - No rhythm, beat, or music mechanics are mentioned anywhere.
   No platform, price, or system requirements are stated.
 
-What STROBE takes: the connection UX is the shipped-games
-standard, and it matches STROBE's config flow (user-entered host
-and port) step for step. The landing-page shape (toy support as
-the hero claim, "any toy" compatibility, a short recommended
-list) is the model for a future STROBE listing page.
+What a game takes: the connection UX is the shipped-games
+standard, and it matches the config flow in our bridge
+contract (user-entered host and port) step for step. The
+landing-page shape (toy support as the hero claim, "any toy"
+compatibility, a short recommended list) is the model for a
+game's listing page.
 
 What it does not show: any sync behavior. The rhythm-mapped
-output remains STROBE's own design; this example validates the
+output remains the game's own design; this example validates the
 connection layer only.
 
 ## 2. Iced Coffee with Breastmilk
@@ -56,7 +57,7 @@ What the page states:
   features (music syncing, sound-activated play), not this game.
   The game is not described as rhythm or beat based.
 
-What STROBE takes: a second confirmation of the same two
+What a game takes: a second confirmation of the same two
 patterns: "any toy" positioning and the identical connection
 flow. Also a scope lesson: a small, single-character,
 replayable mini-game is a viable Lovense title shape, closer to
@@ -87,30 +88,30 @@ What the page states:
 - The page as published makes no mention of Lovense, toys, or
   rhythm mechanics.
 
-What STROBE takes: this is a distribution and live-ops model,
+What a game takes: this is a distribution and live-ops model,
 not an integration reference: browser-first play (zero-install
 trial), one build for patrons and public with patron-only
 unlocks rather than a forked version, a character roster that
 grows on a public cadence, seasonal events, and an upfront AI
-art disclosure. Mapped onto STROBE: the cast book's ten
-characters are a roster that can ship in waves, and the hypnosis
-count progression already provides the unlock spine patrons
-would get first.
+art disclosure. Mapped onto a game with a cast book: a
+ten-character roster can ship in waves, and a progression
+counter already provides the unlock spine patrons would get
+first.
 
 What it does not show: nothing about devices or rhythm. If the
-game has either, it is not on its store page, and STROBE should
-not assume it.
+game has either, it is not on its store page, and a game
+should not assume it.
 
 ## Cross-cutting findings
 
 - Both Lovense-published examples use the identical Game Mode
-  LAN connection flow STROBE already implements. That flow is
+  LAN connection flow our bridge contract specifies. That flow is
   the de facto standard UX for Lovense games; keep it.
 - Neither Lovense page describes what drives toy output. Public
   pages sell connection, not sync design. The beat and judgement
-  mapped envelopes are STROBE's differentiator and must be
+  mapped envelopes are the integrating game's differentiator and must be
   designed and documented from our own work (TESTING.md, the
   bridge contract), not copied.
 - "Works with any toy" is the standard compatibility claim;
-  STROBE can make it honestly because the bridge speaks the
+  A game can make it honestly because the bridge speaks the
   Standard API and reads capabilities from GetToys.
