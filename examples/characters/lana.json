@@ -1,5 +1,5 @@
 {
-  "_note": "Character haptic profile \u2014 Lana (Torogao). One file per character, ache.pattern/v1 specs in the seed-library shape: load each pattern with ache_program_load (kind \"pattern\"), run it on a device of the lane's class with ache_program_run, or bind her lanes together in an operator-authored ache.session/v1 session against your own devices. Patterns are data under the gate: every value still passes decide() at run time, master-off and ceilings unchanged. Toy canon is identity (LANA-TOYS.md): the toy is how her primary zone is addressed, never an accessory. Lanes are her three canon devices \u2014 Domi 2 (wand, she conducts), Lush 3 (wearable, running from the first frame), Osci 2 (oscillator; shipped as a Generic pattern \u2014 ache.pattern/v1 has no Oscillate function and a session binding cannot name one in v1, so the lane binds to a vibrate-class function or waits on that format gap; the loss is named here, not hidden). Escalation follows LANA-TOYS: at peak the second element enters; in afterglow the toys stay in frame, at rest with her. origin_lane: ache-character-scripts-20261201; content_label: nsfw.",
+  "_note": "Character haptic profile \u2014 Lana (Torogao). One file per character, ache.pattern/v1 specs in the seed-library shape: load each pattern with ache_program_load (kind \"pattern\"), run it on a device of the lane's class with ache_program_run, or bind her lanes together in an operator-authored ache.session/v1 session against your own devices. Patterns are data under the gate: every value still passes decide() at run time, master-off and ceilings unchanged. Toy canon is identity (LANA-TOYS.md): the toy is how her primary zone is addressed, never an accessory. Lanes are her three canon devices \u2014 Domi 2 (wand, she conducts), Lush 3 (wearable, running from the first frame), Osci 2 (oscillator \u2014 bound to the real Oscillate function. Superseded, 2026-12-02: this lane originally shipped as a Generic pattern \u2014 ache.pattern/v1 had no Oscillate function and a session binding could not name one in v1, so the lane bound to a vibrate-class function or waited on that format gap; the loss was named here, not hidden. That format gap was cured in ache commit 08cf35dfee7b9ca0d8317e0ac00ee28afb4cd843 (Function::Oscillate, bound to the Oscillate gate feature), and this lane was rebound from Generic to Oscillate on 2026-12-02). Escalation follows LANA-TOYS: at peak the second element enters; in afterglow the toys stay in frame, at rest with her. origin_lane: ache-character-scripts-20261201; content_label: nsfw.",
   "patterns": [
     {
       "format": "ache.pattern/v1",
@@ -116,10 +116,10 @@
     {
       "format": "ache.pattern/v1",
       "id": "lana-osci-answer",
-      "function": "Generic",
+      "function": "Oscillate",
       "provenance": {
         "source": "estate",
-        "title": "Lana \u2014 the Osci answer: pressure waves (Generic; see note) (LANA-TOYS; Kama PROFILES 13)",
+        "title": "Lana \u2014 the Osci answer: pressure waves (Oscillate; rebound 2026-12-02 \u2014 originally shipped as Generic, see note) (LANA-TOYS; Kama PROFILES 13)",
         "creator": "ache-character-scripts-20261201"
       },
       "sections": [
