@@ -1,43 +1,17 @@
 <p align="center">
-  <img src="docs/ache-header.png" alt="Ache" width="720">
+  <img src="docs/ache-hero-lana.png" alt="Ache — Lana, ache's guide, scratching an itch with a powered back scratcher" width="100%">
 </p>
 
 # Ache
 [![crates.io](https://img.shields.io/crates/v/ache.svg)](https://crates.io/crates/ache)
-[![MCP Registry](https://img.shields.io/badge/MCP_Registry-io.github.NTRanch%2Fache-1.2.0-blue)](https://registry.modelcontextprotocol.io/?search=io.github.NTRanch%2Fache)
+[![downloads](https://img.shields.io/crates/d/ache.svg)](https://crates.io/crates/ache)
+[![views](https://visitor-badge.laobi.icu/badge?page_id=NTRanch.ache)](https://github.com/NTRanch/ache)
+[![license](https://img.shields.io/github/license/NTRanch/ache.svg)](LICENSE)
 
 *More than scratches your "itch"*
 
 Ache is a unified haptics MCP server: one gated tool surface for
 using toys to satisfy your ache.
-
-- **What it is** — a stdio MCP server (`ache`, in
-  [`mcp/`](mcp/README.md)) that speaks for every route below
-  behind a single tool surface. It contains no credentials.
-- **What it connects** — Lovense toys over the Standard API
-  local Game Mode route, devices over the embedded Buttplug.io
-  provider, and two opt-in cloud routes: the Lovense Server API
-  and the XToys webhook route. TCode multi-axis devices (SR6 /
-  OSR2 / SSR1) are driven through the program engine.
-- **The safety model** — the master switch starts off and
-  nothing moves until a session is deliberately armed with
-  `lovense_arm`. Every output passes the one pure `decide()`
-  gate, and a strength above the configured ceiling is refused
-  outright — never silently clamped down and sent. `lovense_stop`
-  zeroes every device on every provider and is always available.
-- **Lana** — ache's guide and companion. Her room is the ache
-  GUI, and she walks you through the catalogue, the trial
-  sessions, and the lexicon. She is passionate about people
-  enjoying their toys, with consent and privacy at the forefront
-  of everything she does: the local routes stay on your own
-  machine, and the cloud routes exist only if you opt in.
-- **Work in progress** — ache is under active development;
-  expect rough edges and changing configuration. See the
-  Quickstart below.
-
-<p align="center">
-  <img src="docs/ache-hero-lana.png" alt="Ache — Lana, ache's guide, scratching an itch with a powered back scratcher" width="100%">
-</p>
 
 <details open>
 <summary>**Quickstart**</summary>
@@ -121,6 +95,34 @@ Omit the `env` block to run on the defaults.
 
 A scripted end-to-end smoke over the mock transport ships in
 `mcp/scripts/stdio-smoke.sh`.
+
+</details>
+<details>
+<summary>**About ache**</summary>
+
+- **What it is** — a stdio MCP server (`ache`, in
+  [`mcp/`](mcp/README.md)) that speaks for every route below
+  behind a single tool surface. It contains no credentials.
+- **What it connects** — Lovense toys over the Standard API
+  local Game Mode route, devices over the embedded Buttplug.io
+  provider, and two opt-in cloud routes: the Lovense Server API
+  and the XToys webhook route. TCode multi-axis devices (SR6 /
+  OSR2 / SSR1) are driven through the program engine.
+- **The safety model** — the master switch starts off and
+  nothing moves until a session is deliberately armed with
+  `lovense_arm`. Every output passes the one pure `decide()`
+  gate, and a strength above the configured ceiling is refused
+  outright — never silently clamped down and sent. `lovense_stop`
+  zeroes every device on every provider and is always available.
+- **Lana** — ache's guide and companion. Her room is the ache
+  GUI, and she walks you through the catalogue, the trial
+  sessions, and the lexicon. She is passionate about people
+  enjoying their toys, with consent and privacy at the forefront
+  of everything she does: the local routes stay on your own
+  machine, and the cloud routes exist only if you opt in.
+- **Work in progress** — ache is under active development;
+  expect rough edges and changing configuration. See the
+  Quickstart below.
 
 </details>
 <details>
