@@ -9,7 +9,7 @@
       "transport": {
         "type": "stdio"
       },
-      "version": "0.6.0"
+      "version": "1.6.0"
     }
   ],
   "repository": {
@@ -17,6 +17,6 @@
     "url": "https://github.com/NTRanch/ache"
   },
   "title": "Ache",
-  "version": "0.6.0",
+  "version": "1.6.0",
   "websiteUrl": "https://github.com/NTRanch/ache"
 }
