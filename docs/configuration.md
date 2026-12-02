@@ -2,7 +2,8 @@
 
 The complete configuration surface of the ache MCP server, as
 defined and validated in `mcp/src/config.rs` (with the `[rumble]`
-constants in `mcp/src/rumble.rs`). If this page and the code ever
+constants in `mcp/src/rumble.rs` and the `[game]` constants in
+`mcp/src/game.rs`). If this page and the code ever
 disagree, the code is right and this page is a bug.
 
 ## How configuration is loaded
@@ -101,6 +102,58 @@ Maps one (source, motor) pair to one (device, function).
 | `device` | string | *(required)* | The unified device id to drive (e.g. `"buttplug:0"`), 1..=128 bytes, no control characters. |
 | `function` | string | *(required)* | The function to drive: one of `Vibrate`, `Rotate`, `Oscillate`, `Suction`. Position/stroke functions are not rumble-shaped and are refused at configuration. |
 | `max_strength` | integer | `20` | The strongest output this mapping may emit, 0..=20 on the unified scale. Several mappings landing on one (device, function) combine by maximum. |
+
+## `[game]` — the `ache.game/v1` game-event input
+
+The game-integration surface, built from the 2026-12-01 census of
+the Lovense interactive-gaming catalogue. A pre-registered game
+streams named events — `pulse` (a one-shot trigger), `set` (a held
+state level), `position` (a 0..1 position for linear/rotary
+functions), `threshold_stop` (a state reading that forces its
+mapped outputs to zero while it holds at or above a set point) —
+and the router turns them into ordinary function intents that pass
+the same `decide()` gate at the session tick, on every provider
+(Lovense local, Buttplug, Server API, TCode, XToys). Sources and
+mappings are declared here and nowhere else; there is no discovery
+and no accept-any-endpoint route. Ready-made adapter profiles for
+the census patterns ship in `examples/game-profiles/`.
+
+| Option | Type | Default | Controls |
+| --- | --- | --- | --- |
+| `enabled` | boolean | `false` | Whether the game input runs at all. Off by default; even when on, nothing reaches a device unless the server's master toggle is explicitly armed. |
+| `tick_ms` | integer | `100` | The router's emission tick, 100..=1000 milliseconds. Output is emitted only at the tick, never faster. |
+| `socket` | string (path) | *(unset)* | Absolute path of the live input Unix socket (at most 107 bytes, no `..` component). Unset means no live listener; events can still be fed in-process. |
+
+Fixed behaviour, not options: a held channel silent for more than
+500 ms decays to zero; a threshold reading is forgotten on the
+same silence; each emitted output is a bounded 1-second function,
+refreshed while it holds; an event above its source's registered
+ceiling is refused by name (`over_ceiling`), never clamped.
+
+### `[[game.source]]` — one registered source (at most 16)
+
+| Option | Type | Default | Controls |
+| --- | --- | --- | --- |
+| `id` | string | *(required)* | The game's identifier, 1..=64 bytes, no control characters. Ids are unique. Events from unregistered sources are refused by name. |
+| `gain_percent` | integer | `100` | The source's gain, 1..=500 (a 0..5x multiplier on its event values). |
+| `ceiling_percent` | integer | `100` | The highest event value this source may send, 0..=100 percent. |
+
+### `[[game.map]]` — one mapping (at most 64)
+
+Maps one (source, event name, kind) triple to one (device,
+function). Which mappings exist is the routing: an event with no
+mapping is inert, which is how per-act/per-zone filtering (the
+RAID pattern) is expressed.
+
+| Option | Type | Default | Controls |
+| --- | --- | --- | --- |
+| `source` | string | *(required)* | The registered source id. Naming an unregistered source refuses the config. |
+| `event` | string | *(required)* | The event name this mapping listens to, 1..=64 bytes, no control characters. |
+| `kind` | string | *(required)* | `pulse`, `set`, `position`, or `threshold_stop`. |
+| `device` | string | *(required)* | The unified device id to drive (e.g. `"buttplug:0"`), 1..=128 bytes, no control characters. |
+| `function` | string | *(required)* | One of `Vibrate`, `Rotate`, `Oscillate`, `Suction`, `Thrusting`, `Fingering`, `Pump`, `Stroke`, `Depth`. Position functions are driven by `position` events inside the mapping's travel window. |
+| `max_strength` | integer | `20` | The strongest output this mapping may emit, 0..=20 on the unified scale (for `Stroke`/`Depth`, the travel window on that scale). Several mappings landing on one (device, function) combine by maximum. |
+| `threshold_percent` | integer | `100` | `threshold_stop` mappings only: the reading, 0..=100 percent, at or above which the mapped output is forced to zero. |
 
 ## `[tcode]` — the TCode multi-axis provider
 

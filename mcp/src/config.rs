@@ -11,6 +11,7 @@ use serde::Deserialize;
 
 use crate::decide::Feature;
 use crate::error::{ErrorCode, Result, err};
+use crate::game::{self, GameConfig};
 use crate::rumble::{self, Mapping, Motor, RumbleConfig, SourceRegistration};
 
 /// Environment variable naming the config file. Unset means defaults.
@@ -95,6 +96,8 @@ pub struct Config {
     pub server_api_uid_pass_entry: String,
     /// The `ache.rumble/v1` event-source input. Default OFF.
     pub rumble: RumbleConfig,
+    /// The `ache.game/v1` game-event input. Default OFF.
+    pub game: GameConfig,
     /// The TCode multi-axis provider (KoiSync landing). Off by default.
     pub tcode: TcodeConfig,
     /// The XToys webhook provider (DESIGN §5.2). Off by default.
@@ -224,6 +227,7 @@ impl Default for Config {
             server_api_token_pass_entry: SERVER_API_TOKEN_PASS_ENTRY_DEFAULT.to_string(),
             server_api_uid_pass_entry: SERVER_API_UID_PASS_ENTRY_DEFAULT.to_string(),
             rumble: RumbleConfig::default(),
+            game: GameConfig::default(),
             tcode: TcodeConfig::default(),
             xtoys: XtoysConfig::default(),
         }
@@ -244,6 +248,7 @@ struct RawConfig {
     buttplug: Option<RawButtplug>,
     server_api: Option<RawServerApi>,
     rumble: Option<RawRumble>,
+    game: Option<RawGame>,
     tcode: Option<RawTcode>,
     xtoys: Option<RawXtoys>,
 }
@@ -278,6 +283,40 @@ struct RawRumbleMap {
     device: String,
     function: String,
     max_strength: Option<i64>,
+}
+
+/// The `[game]` section: the `ache.game/v1` input. Sources and
+/// mappings are declared here and nowhere else; unknown keys refuse.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGame {
+    enabled: Option<bool>,
+    tick_ms: Option<i64>,
+    socket: Option<String>,
+    #[serde(default)]
+    source: Vec<RawGameSource>,
+    #[serde(default)]
+    map: Vec<RawGameMap>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGameSource {
+    id: String,
+    gain_percent: Option<i64>,
+    ceiling_percent: Option<i64>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawGameMap {
+    source: String,
+    event: String,
+    kind: String,
+    device: String,
+    function: String,
+    max_strength: Option<i64>,
+    threshold_percent: Option<i64>,
 }
 
 /// The `[tcode]` section. Same fail-closed discipline.
@@ -653,6 +692,10 @@ impl Config {
             None => RumbleConfig::default(),
             Some(section) => validate_rumble(section)?,
         };
+        let game = match raw.game {
+            None => GameConfig::default(),
+            Some(section) => validate_game(section)?,
+        };
         Ok(Config {
             transport,
             host,
@@ -666,6 +709,7 @@ impl Config {
             server_api_token_pass_entry,
             server_api_uid_pass_entry,
             rumble,
+            game,
             tcode: match raw.tcode {
                 None => TcodeConfig::default(),
                 Some(section) => validate_tcode(section)?,
@@ -930,6 +974,185 @@ fn validate_rumble(section: RawRumble) -> Result<RumbleConfig> {
         return invalid("rumble.enabled", "enabled with no [[rumble.map]] entries");
     }
     Ok(RumbleConfig {
+        enabled,
+        tick_ms,
+        socket,
+        sources,
+        mappings,
+    })
+}
+
+fn validate_game(section: RawGame) -> Result<GameConfig> {
+    let tick_ms = match section.tick_ms {
+        None => game::TICK_MS_DEFAULT,
+        Some(ms) => match u64::try_from(ms) {
+            Ok(ms) if (game::TICK_MS_MIN..=game::TICK_MS_MAX).contains(&ms) => ms,
+            _ => {
+                return invalid(
+                    "game.tick_ms",
+                    format!(
+                        "{ms} is outside {}..={}",
+                        game::TICK_MS_MIN,
+                        game::TICK_MS_MAX
+                    ),
+                );
+            }
+        },
+    };
+    let socket = match section.socket {
+        None => None,
+        Some(path) => {
+            if !path.starts_with('/')
+                || path.len() > game::SOCKET_PATH_BYTES_MAX
+                || path.chars().any(char::is_control)
+                || path.split('/').any(|part| part == "..")
+            {
+                return invalid(
+                    "game.socket",
+                    format!(
+                        "must be an absolute path of at most {} bytes with no `..`",
+                        game::SOCKET_PATH_BYTES_MAX
+                    ),
+                );
+            }
+            Some(path)
+        }
+    };
+    if section.source.len() > game::SOURCES_MAX {
+        return invalid(
+            "game.source",
+            format!("at most {} sources", game::SOURCES_MAX),
+        );
+    }
+    if section.map.len() > game::MAPPINGS_MAX {
+        return invalid(
+            "game.map",
+            format!("at most {} mappings", game::MAPPINGS_MAX),
+        );
+    }
+    let mut sources: Vec<game::SourceRegistration> = Vec::new();
+    for raw in section.source {
+        validate_ident("game.source.id", &raw.id, game::SOURCE_ID_BYTES_MAX)?;
+        if sources.iter().any(|source| source.id == raw.id) {
+            return invalid(
+                "game.source.id",
+                format!("`{}` is registered twice", raw.id),
+            );
+        }
+        let gain_percent = match raw.gain_percent {
+            None => 100,
+            Some(gain) => match u16::try_from(gain) {
+                Ok(gain) if (game::GAIN_PERCENT_MIN..=game::GAIN_PERCENT_MAX).contains(&gain) => {
+                    gain
+                }
+                _ => {
+                    return invalid(
+                        "game.source.gain_percent",
+                        format!(
+                            "{gain} is outside {}..={}",
+                            game::GAIN_PERCENT_MIN,
+                            game::GAIN_PERCENT_MAX
+                        ),
+                    );
+                }
+            },
+        };
+        let ceiling_percent = match raw.ceiling_percent {
+            None => game::CEILING_PERCENT_MAX,
+            Some(ceiling) => match u8::try_from(ceiling) {
+                Ok(ceiling) if ceiling <= game::CEILING_PERCENT_MAX => ceiling,
+                _ => {
+                    return invalid(
+                        "game.source.ceiling_percent",
+                        format!("{ceiling} is outside 0..={}", game::CEILING_PERCENT_MAX),
+                    );
+                }
+            },
+        };
+        sources.push(game::SourceRegistration {
+            id: raw.id,
+            gain_percent,
+            ceiling_percent,
+        });
+    }
+    let mut mappings: Vec<game::Mapping> = Vec::new();
+    for raw in section.map {
+        if !sources.iter().any(|source| source.id == raw.source) {
+            return invalid(
+                "game.map.source",
+                format!("`{}` is not a registered source", raw.source),
+            );
+        }
+        validate_ident("game.map.event", &raw.event, game::EVENT_NAME_BYTES_MAX)?;
+        let Some(kind) = game::Kind::parse(&raw.kind) else {
+            return invalid(
+                "game.map.kind",
+                format!("`{}` is not one of {}", raw.kind, game::KINDS.join(", ")),
+            );
+        };
+        validate_ident("game.map.device", &raw.device, game::DEVICE_ID_BYTES_MAX)?;
+        if !game::FUNCTIONS.contains(&raw.function.as_str()) {
+            return invalid(
+                "game.map.function",
+                format!(
+                    "`{}` is not one of {}",
+                    raw.function,
+                    game::FUNCTIONS.join(", ")
+                ),
+            );
+        }
+        let max_strength = match raw.max_strength {
+            None => game::MAX_STRENGTH_MAX,
+            Some(max) => match u8::try_from(max) {
+                Ok(max) if max <= game::MAX_STRENGTH_MAX => max,
+                _ => {
+                    return invalid(
+                        "game.map.max_strength",
+                        format!("{max} is outside 0..={}", game::MAX_STRENGTH_MAX),
+                    );
+                }
+            },
+        };
+        let threshold_percent = match raw.threshold_percent {
+            None => game::CEILING_PERCENT_MAX,
+            Some(threshold) => match u8::try_from(threshold) {
+                Ok(threshold) if threshold <= game::CEILING_PERCENT_MAX => threshold,
+                _ => {
+                    return invalid(
+                        "game.map.threshold_percent",
+                        format!("{threshold} is outside 0..={}", game::CEILING_PERCENT_MAX),
+                    );
+                }
+            },
+        };
+        let mapping = game::Mapping {
+            source: raw.source,
+            event: raw.event,
+            kind,
+            device: raw.device,
+            function: raw.function,
+            max_strength,
+            threshold_percent,
+        };
+        if mappings.iter().any(|m| {
+            (&m.source, &m.event, m.kind, &m.device, &m.function)
+                == (
+                    &mapping.source,
+                    &mapping.event,
+                    mapping.kind,
+                    &mapping.device,
+                    &mapping.function,
+                )
+        }) {
+            return invalid("game.map", "the same mapping is declared twice");
+        }
+        mappings.push(mapping);
+    }
+    let enabled = section.enabled.unwrap_or(false);
+    if enabled && mappings.is_empty() {
+        return invalid("game.enabled", "enabled with no [[game.map]] entries");
+    }
+    Ok(GameConfig {
         enabled,
         tick_ms,
         socket,
@@ -1501,5 +1724,118 @@ function = "Suction"
                     [[xtoys.device.capability]]\nfeature = \"Pump\"\nmax = 2\n";
         let config = Config::from_toml_str(text).unwrap();
         assert_eq!(config.xtoys.devices[0].capabilities[0].max, Some(2));
+    }
+}
+
+#[cfg(test)]
+mod game_config_tests {
+    use super::*;
+
+    const GOOD: &str = r#"[game]
+enabled = true
+tick_ms = 200
+socket = "/run/user/1000/ache-game.sock"
+[[game.source]]
+id = "beat-game"
+gain_percent = 150
+ceiling_percent = 80
+[[game.map]]
+source = "beat-game"
+event = "hit"
+kind = "pulse"
+device = "buttplug:1"
+function = "Vibrate"
+max_strength = 12
+[[game.map]]
+source = "beat-game"
+event = "depth"
+kind = "position"
+device = "lovense:solace"
+function = "Stroke"
+[[game.map]]
+source = "beat-game"
+event = "arousal"
+kind = "threshold_stop"
+device = "buttplug:1"
+function = "Vibrate"
+threshold_percent = 85
+"#;
+
+    fn refused_field(text: &str) -> String {
+        match Config::from_toml_str(text) {
+            Ok(config) => panic!("config was accepted: {:?}", config.game),
+            Err(error) => {
+                assert_eq!(error.code, ErrorCode::ConfigInvalid);
+                error.message
+            }
+        }
+    }
+
+    #[test]
+    fn game_is_off_by_default() {
+        let config = Config::from_toml_str("").unwrap();
+        assert!(!config.game.enabled);
+        assert!(config.game.sources.is_empty() && config.game.mappings.is_empty());
+        let config = Config::from_toml_str("[game]\n").unwrap();
+        assert!(!config.game.enabled, "an empty section stays master-off");
+    }
+
+    #[test]
+    fn a_full_game_section_parses_with_defaults_filled() {
+        let config = Config::from_toml_str(GOOD).unwrap();
+        assert!(config.game.enabled);
+        assert_eq!(config.game.tick_ms, 200);
+        assert_eq!(config.game.sources.len(), 1);
+        assert_eq!(config.game.mappings.len(), 3);
+        // Defaults: max_strength 20, threshold_percent 100.
+        assert_eq!(config.game.mappings[1].max_strength, 20);
+        assert_eq!(config.game.mappings[0].threshold_percent, 100);
+        assert_eq!(config.game.mappings[2].threshold_percent, 85);
+    }
+
+    #[test]
+    fn game_refuses_unknown_kinds_functions_and_unregistered_sources() {
+        let bad_kind = GOOD.replace("kind = \"pulse\"", "kind = \"blast\"");
+        assert!(refused_field(&bad_kind).contains("game.map.kind"));
+        let bad_function = GOOD.replace("function = \"Stroke\"", "function = \"Zap\"");
+        assert!(refused_field(&bad_function).contains("game.map.function"));
+        let bad_source = GOOD.replace(
+            "source = \"beat-game\"\nevent = \"hit\"",
+            "source = \"ghost\"\nevent = \"hit\"",
+        );
+        assert!(refused_field(&bad_source).contains("game.map.source"));
+        let bad_strength = GOOD.replace("max_strength = 12", "max_strength = 21");
+        assert!(refused_field(&bad_strength).contains("game.map.max_strength"));
+        let bad_threshold = GOOD.replace("threshold_percent = 85", "threshold_percent = 101");
+        assert!(refused_field(&bad_threshold).contains("game.map.threshold_percent"));
+    }
+
+    #[test]
+    fn game_enabled_with_no_mappings_is_refused() {
+        let text = "[game]\nenabled = true\n[[game.source]]\nid = \"g\"\n";
+        assert!(refused_field(text).contains("game.enabled"));
+    }
+
+    #[test]
+    fn shipped_game_profiles_all_parse_and_enable() {
+        let dir =
+            std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../examples/game-profiles");
+        let mut seen = 0;
+        for entry in std::fs::read_dir(&dir).expect("examples/game-profiles exists") {
+            let path = entry.unwrap().path();
+            if path.extension().is_some_and(|ext| ext == "toml") {
+                let text = std::fs::read_to_string(&path).unwrap();
+                let config = Config::from_toml_str(&text)
+                    .unwrap_or_else(|error| panic!("{}: {}", path.display(), error.message));
+                assert!(config.game.enabled, "{} must enable [game]", path.display());
+                assert!(
+                    !config.game.mappings.is_empty(),
+                    "{} must declare mappings",
+                    path.display()
+                );
+                seen += 1;
+            }
+        }
+        assert_eq!(seen, 5, "five adapter profiles ship");
     }
 }

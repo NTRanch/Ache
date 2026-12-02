@@ -1,0 +1,34 @@
+# origin_lane: ache-lovense-games-20261201; content_label: nsfw
+# Adapter profile: position sync for linear actuators.
+# Pattern of record: Carnal Instinct phase 2 (penetration position
+# -> linear commands, with invert and Bluetooth-delay settings in
+# the game), LoveMachine (bone-position translation onto linear /
+# oscillation / rotation actuators). Ache carries position inside
+# the mapping's max_strength travel window — the gate's unified
+# ceiling law applies to position exactly as to intensity.
+# Device ids are the operator's own; edit before use.
+
+[game]
+enabled = true
+tick_ms = 100
+
+[[game.source]]
+id = "position-game"
+gain_percent = 100
+ceiling_percent = 100
+
+[[game.map]]
+source = "position-game"
+event = "depth"
+kind = "position"
+device = "lovense:solace"
+function = "Stroke"
+max_strength = 20
+
+[[game.map]]
+source = "position-game"
+event = "rotation"
+kind = "position"
+device = "buttplug:1"
+function = "Rotate"
+max_strength = 20

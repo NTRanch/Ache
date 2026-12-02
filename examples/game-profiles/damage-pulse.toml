@@ -1,0 +1,40 @@
+# origin_lane: ache-lovense-games-20261201; content_label: nsfw
+# Adapter profile: combat / gameplay pulses.
+# Pattern of record: Pure Onyx (damage taken/dealt scaled by combo
+# depth; explosions and traps as environment triggers), Shady Lewd
+# Kart (hit / boost / trick pulses). Discrete named events, one
+# bounded pulse each; per-event caps are the mapping maxima.
+# Device ids are the operator's own; edit before use.
+
+[game]
+enabled = true
+tick_ms = 100
+
+[[game.source]]
+id = "action-game"
+gain_percent = 100
+ceiling_percent = 100
+
+[[game.map]]
+source = "action-game"
+event = "damage.taken"
+kind = "pulse"
+device = "buttplug:0"
+function = "Vibrate"
+max_strength = 20
+
+[[game.map]]
+source = "action-game"
+event = "damage.dealt"
+kind = "pulse"
+device = "buttplug:1"
+function = "Vibrate"
+max_strength = 12
+
+[[game.map]]
+source = "action-game"
+event = "environment.explosion"
+kind = "pulse"
+device = "buttplug:0"
+function = "Vibrate"
+max_strength = 20

@@ -101,6 +101,52 @@ tick_ms = 100
 # # Default 20.
 # max_strength = 20
 
+[game]
+# Whether the ache.game/v1 game-event input runs. Even when on,
+# nothing reaches a device unless the master toggle is armed.
+# Ready-made adapter profiles: examples/game-profiles/.
+enabled = false
+
+# The router's emission tick, 100..=1000 milliseconds.
+tick_ms = 100
+
+# Absolute path of the live input Unix socket. Default: unset.
+# socket = "/run/user/1000/ache-game.sock"
+
+# A registered game source. Default: none registered.
+# At most 16 sources; ids are unique.
+#
+# [[game.source]]
+# # The game's identifier, 1..=64 bytes. Required.
+# id = "my-game"
+# # The source's gain, 1..=500. Default 100.
+# gain_percent = 100
+# # The highest event value this source may send, 0..=100 percent.
+# # Default 100.
+# ceiling_percent = 100
+
+# A game mapping: one (source, event, kind) triple drives one
+# (device, function). Default: no mappings. At most 64.
+#
+# [[game.map]]
+# # The registered source id. Required.
+# source = "my-game"
+# # The event name this mapping listens to. Required.
+# event = "hit"
+# # pulse | set | position | threshold_stop. Required.
+# kind = "pulse"
+# # The unified device id to drive. Required.
+# device = "buttplug:0"
+# # Vibrate | Rotate | Oscillate | Suction | Thrusting |
+# # Fingering | Pump | Stroke | Depth. Required.
+# function = "Vibrate"
+# # The strongest output this mapping may emit, 0..=20.
+# # Default 20.
+# max_strength = 20
+# # threshold_stop only: reading percent at/above which the
+# # mapped output is forced to zero. Default 100.
+# threshold_percent = 90
+
 [tcode]
 # Whether the TCode multi-axis provider (SR6 / OSR2 / SSR1) runs.
 enabled = false

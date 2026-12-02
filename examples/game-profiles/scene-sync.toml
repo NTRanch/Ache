@@ -1,0 +1,34 @@
+# origin_lane: ache-lovense-games-20261201; content_label: nsfw
+# Adapter profile: continuous scene sync.
+# Pattern of record: Mystwood Manor (animation-speed parameter),
+# Third Crisis (scene progression + ambient cues), Pure Onyx
+# (per-scene H-animation sync). The game streams two named state
+# channels; ache holds them set-and-hold with silence decay.
+# Device ids are the operator's own; edit before use.
+
+[game]
+enabled = true
+tick_ms = 100
+
+[[game.source]]
+id = "scene-sync"
+gain_percent = 100
+ceiling_percent = 100
+
+# Scene intensity: how intense the on-screen action is, 0..1.
+[[game.map]]
+source = "scene-sync"
+event = "scene.intensity"
+kind = "set"
+device = "buttplug:0"
+function = "Vibrate"
+max_strength = 16
+
+# Animation speed: the player-selected scene playback speed, 0..1.
+[[game.map]]
+source = "scene-sync"
+event = "scene.speed"
+kind = "set"
+device = "buttplug:0"
+function = "Vibrate"
+max_strength = 20

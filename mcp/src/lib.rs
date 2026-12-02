@@ -30,6 +30,7 @@ mod decide;
 mod error;
 mod expr;
 mod funscript;
+mod game;
 mod guard;
 mod pattern;
 mod provider;
@@ -115,6 +116,7 @@ fn serve_session(
     let buttplug = buttplug_provider(&config);
     let (server_api, pairing) = server_api_provider(&config);
     let rumble = config.rumble.clone();
+    let game = config.game.clone();
     let config_for_tcode = config.clone();
     let xtoys = xtoys_provider(&config);
     let server = Arc::new(
@@ -137,6 +139,15 @@ fn serve_session(
             "ache: rumble input ({}) listening on {socket}",
             rumble::SPEC
         );
+    }
+    // The ache.game/v1 live input: same discipline as rumble — only
+    // when the operator turned it on AND named a socket.
+    if let (true, Some(socket)) = (game.enabled, game.socket.as_deref()) {
+        if let Err(error) = game::live::spawn(Arc::clone(&server), socket, game.tick_ms) {
+            eprintln!("ache: game input failed: {error}");
+            return EXIT_CONFIG_INVALID;
+        }
+        eprintln!("ache: game input ({}) listening on {socket}", game::SPEC);
     }
     let runtime = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(2)

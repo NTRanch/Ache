@@ -1,0 +1,50 @@
+# origin_lane: ache-lovense-games-20261201; content_label: nsfw
+# Adapter profile: user-assigned binding + threshold stop.
+# Pattern of record: Captain Hardcore (any toy bound to any object
+# or body part; object velocity drives output), OSCGoesBrrr (avatar
+# contact parameters as continuous floats), vamX Automatic Edging
+# (output stops while a state channel — heart rate — is at or above
+# a set point). Binding is which mappings exist; the operator, not
+# the game, writes them.
+# Device ids are the operator's own; edit before use.
+
+[game]
+enabled = true
+tick_ms = 100
+
+[[game.source]]
+id = "sandbox-game"
+gain_percent = 100
+ceiling_percent = 100
+
+[[game.map]]
+source = "sandbox-game"
+event = "contact.left"
+kind = "set"
+device = "buttplug:0"
+function = "Vibrate"
+max_strength = 20
+
+[[game.map]]
+source = "sandbox-game"
+event = "contact.right"
+kind = "set"
+device = "buttplug:1"
+function = "Vibrate"
+max_strength = 20
+
+[[game.map]]
+source = "sandbox-game"
+event = "arousal"
+kind = "threshold_stop"
+device = "buttplug:0"
+function = "Vibrate"
+threshold_percent = 90
+
+[[game.map]]
+source = "sandbox-game"
+event = "arousal"
+kind = "threshold_stop"
+device = "buttplug:1"
+function = "Vibrate"
+threshold_percent = 90

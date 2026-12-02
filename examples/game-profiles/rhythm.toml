@@ -1,0 +1,40 @@
+# origin_lane: ache-lovense-games-20261201; content_label: nsfw
+# Adapter profile: rhythm events.
+# Pattern of record: Beat Banger (note hits, holds, and climax
+# mapped with trigger-duration discipline; the game moved from
+# Lovense Game Mode to Intiface for latency and toy universality —
+# ache's provider seam gives the same universality behind one gate).
+# Device ids are the operator's own; edit before use.
+
+[game]
+enabled = true
+tick_ms = 100
+
+[[game.source]]
+id = "rhythm-game"
+gain_percent = 100
+ceiling_percent = 100
+
+[[game.map]]
+source = "rhythm-game"
+event = "note.hit"
+kind = "pulse"
+device = "buttplug:0"
+function = "Vibrate"
+max_strength = 14
+
+[[game.map]]
+source = "rhythm-game"
+event = "note.hold"
+kind = "set"
+device = "buttplug:0"
+function = "Vibrate"
+max_strength = 18
+
+[[game.map]]
+source = "rhythm-game"
+event = "song.climax"
+kind = "pulse"
+device = "buttplug:0"
+function = "Vibrate"
+max_strength = 20

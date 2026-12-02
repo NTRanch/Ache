@@ -1,0 +1,893 @@
+//! `ache.game/v1` — the game-event input surface.
+//!
+//! origin_lane: ache-lovense-games-20261201; content_label: nsfw
+//!
+//! Built from the 2026-12-01 census of the Lovense interactive-gaming
+//! catalogue (47 game records; RECORD.md in the lane record). The
+//! census found four recurring integration shapes, and this module is
+//! their clean-room union — no code from any game or mod:
+//!
+//! - **Named discrete events with per-event caps** (GIFT's log-watcher
+//!   YAML events; Beat Banger's rhythm hits): a game sends a named
+//!   event; config binds the name to a device function with its own
+//!   maximum. Here: the `pulse` kind.
+//! - **Continuous state sync** (scene/animation-speed sync in
+//!   Mystwood Manor, Third Crisis, Pure Onyx; OSC contact floats in
+//!   OSCGoesBrrr): a named channel holds a level. Here: `set`.
+//! - **Position sync** (Carnal Instinct's penetration position →
+//!   linear commands; LoveMachine's bone-position translation): a
+//!   named channel carries a 0..1 position, mapped onto a function's
+//!   scale inside a bounded travel window. Here: `position`.
+//! - **Threshold stop** (vamX Automatic Edging: stop when a state
+//!   channel — heart rate — passes a set point): while a named
+//!   channel's reading is at or above its mapped threshold, the
+//!   mapped outputs are forced to zero. Here: `threshold_stop`.
+//!
+//! Per-act/per-zone routing (Karryn's Prison's RAID filtering) is not
+//! a code path: it is which mappings exist. A mapping the operator
+//! did not declare does not fire.
+//!
+//! The shape deliberately mirrors `ache.rumble/v1` (see `rumble.rs`):
+//! sources register in config only (id, `gain_percent`,
+//! `ceiling_percent`); events are one JSON object per line; values
+//! hold set-and-hold and decay after [`SILENCE_DECAY_MS`] of silence
+//! by ache's own receive clock; emission happens only at the session
+//! tick, only through `decide()`, each output a bounded
+//! [`OUTPUT_TIME_SEC`] function. Refusals are named ([`Refusal::name`])
+//! and a refused event changes no state.
+//!
+//! What the census found and this surface refuses by construction:
+//! unauthenticated auto-discovery / accept-any-endpoint pairing (the
+//! LAN Standard API's shape; Unreal Lust Theory's auto-discovery) —
+//! a game source ache did not register in config cannot speak at
+//! all; and any route that lets a game or a remote partner drive
+//! output without the arm + `decide()` path (3DXChat-style cloud
+//! control is admissible only as a registered source feeding this
+//! same gate, never as a bypass).
+//!
+//! Master-off by default: `[game] enabled = false` unless the
+//! operator turns it on, and even then nothing reaches a device
+//! unless the server's master toggle is explicitly armed.
+
+use std::collections::BTreeMap;
+
+use serde::Deserialize;
+
+/// The spec identifier every event carries.
+pub const SPEC: &str = "ache.game/v1";
+/// Silence longer than this decays a held channel to zero, and
+/// forgets a threshold reading, milliseconds.
+pub const SILENCE_DECAY_MS: u64 = 500;
+pub const TICK_MS_DEFAULT: u64 = 100;
+pub const TICK_MS_MIN: u64 = 100;
+pub const TICK_MS_MAX: u64 = 1_000;
+/// Duration of each emitted function output, seconds (the gate's
+/// smallest bounded duration, as in rumble).
+pub const OUTPUT_TIME_SEC: i64 = 1;
+/// A held nonzero output is re-emitted at least this often.
+pub const REFRESH_MS: u64 = 500;
+pub const SOURCES_MAX: usize = 16;
+pub const MAPPINGS_MAX: usize = 64;
+pub const SOURCE_ID_BYTES_MAX: usize = 64;
+pub const EVENT_NAME_BYTES_MAX: usize = 64;
+pub const DEVICE_ID_BYTES_MAX: usize = 128;
+pub const GAIN_PERCENT_MIN: u16 = 1;
+pub const GAIN_PERCENT_MAX: u16 = 500;
+pub const CEILING_PERCENT_MAX: u8 = 100;
+pub const MAX_STRENGTH_MAX: u8 = 20;
+pub const EVENT_BYTES_MAX: usize = 1_024;
+pub const SOCKET_PATH_BYTES_MAX: usize = 107;
+/// Functions a game mapping may drive: the gate's continuous and
+/// position functions. Position functions (`Stroke`, `Depth`) are
+/// driven through the `position` kind, scaled inside the mapping's
+/// `max_strength` travel window — the same treatment the gate gives
+/// TCode travel windows.
+pub const FUNCTIONS: &[&str] = &[
+    "Vibrate",
+    "Rotate",
+    "Oscillate",
+    "Suction",
+    "Thrusting",
+    "Fingering",
+    "Pump",
+    "Stroke",
+    "Depth",
+];
+/// Event kinds, as they appear on the wire and in config.
+pub const KINDS: &[&str] = &["pulse", "set", "position", "threshold_stop"];
+const MILLI: u32 = 1_000;
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Kind {
+    Pulse,
+    Set,
+    Position,
+    ThresholdStop,
+}
+
+impl Kind {
+    pub fn parse(text: &str) -> Option<Kind> {
+        match text {
+            "pulse" => Some(Kind::Pulse),
+            "set" => Some(Kind::Set),
+            "position" => Some(Kind::Position),
+            "threshold_stop" => Some(Kind::ThresholdStop),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SourceRegistration {
+    pub id: String,
+    pub gain_percent: u16,
+    pub ceiling_percent: u8,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Mapping {
+    pub source: String,
+    pub event: String,
+    pub kind: Kind,
+    pub device: String,
+    pub function: String,
+    pub max_strength: u8,
+    /// For `threshold_stop` mappings only: the reading, in percent,
+    /// at or above which the mapped output is forced to zero.
+    pub threshold_percent: u8,
+}
+
+/// The validated `[game]` configuration. Built only by `config.rs`
+/// or `Default` (disabled, empty).
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameConfig {
+    pub enabled: bool,
+    pub tick_ms: u64,
+    pub socket: Option<String>,
+    pub sources: Vec<SourceRegistration>,
+    pub mappings: Vec<Mapping>,
+}
+
+impl Default for GameConfig {
+    fn default() -> GameConfig {
+        GameConfig {
+            enabled: false,
+            tick_ms: TICK_MS_DEFAULT,
+            socket: None,
+            sources: Vec::new(),
+            mappings: Vec::new(),
+        }
+    }
+}
+
+/// Every way the router refuses, named. The name is part of the spec.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Refusal {
+    Disabled,
+    Malformed(String),
+    UnregisteredSource(String),
+    ValueOutOfRange {
+        value: String,
+    },
+    OverCeiling {
+        source: String,
+        value_milli: u32,
+        ceiling_milli: u32,
+    },
+    StaleTimestamp {
+        source: String,
+        t_ms: u64,
+        last_t_ms: u64,
+    },
+    TickTooFast {
+        now_ms: u64,
+        next_ms: u64,
+    },
+}
+
+impl Refusal {
+    pub fn name(&self) -> &'static str {
+        match self {
+            Refusal::Disabled => "game_disabled",
+            Refusal::Malformed(_) => "malformed_event",
+            Refusal::UnregisteredSource(_) => "unregistered_source",
+            Refusal::ValueOutOfRange { .. } => "value_out_of_range",
+            Refusal::OverCeiling { .. } => "over_ceiling",
+            Refusal::StaleTimestamp { .. } => "stale_timestamp",
+            Refusal::TickTooFast { .. } => "tick_too_fast",
+        }
+    }
+
+    pub fn detail(&self) -> String {
+        match self {
+            Refusal::Disabled => "the game input is off ([game] enabled = false)".into(),
+            Refusal::Malformed(why) => why.clone(),
+            Refusal::UnregisteredSource(id) => format!("source {id:?} is not registered"),
+            Refusal::ValueOutOfRange { value } => {
+                format!("value {value} is outside 0..=1")
+            }
+            Refusal::OverCeiling {
+                source,
+                value_milli,
+                ceiling_milli,
+            } => format!(
+                "source {source:?} value {value_milli}/1000 exceeds its registered ceiling {ceiling_milli}/1000"
+            ),
+            Refusal::StaleTimestamp {
+                source,
+                t_ms,
+                last_t_ms,
+            } => format!("source {source:?} t_ms {t_ms} does not follow {last_t_ms}"),
+            Refusal::TickTooFast { now_ms, next_ms } => {
+                format!("tick at {now_ms} ms precedes the next tick slot at {next_ms} ms")
+            }
+        }
+    }
+
+    pub fn to_error(&self) -> crate::error::AcheError {
+        crate::error::AcheError::new(
+            crate::error::ErrorCode::RequestInvalid,
+            format!("game refused ({}): {}", self.name(), self.detail()),
+        )
+    }
+}
+
+/// One event, as received. Values are validated by [`Router::ingest`].
+#[derive(Clone, Debug, PartialEq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct GameEvent {
+    pub spec: String,
+    pub source: String,
+    pub kind: String,
+    pub name: String,
+    pub value: f64,
+    pub t_ms: u64,
+}
+
+impl GameEvent {
+    pub fn parse(line: &str) -> Result<GameEvent, Refusal> {
+        if line.len() > EVENT_BYTES_MAX {
+            return Err(Refusal::Malformed(format!(
+                "event line exceeds {EVENT_BYTES_MAX} bytes"
+            )));
+        }
+        let event: GameEvent = serde_json::from_str(line)
+            .map_err(|error| Refusal::Malformed(format!("not an {SPEC} event: {error}")))?;
+        if event.spec != SPEC {
+            return Err(Refusal::Malformed(format!(
+                "spec {:?} is not {SPEC}",
+                crate::server::clip(&event.spec)
+            )));
+        }
+        if Kind::parse(&event.kind).is_none() {
+            return Err(Refusal::Malformed(format!(
+                "kind {:?} is not one of {}",
+                crate::server::clip(&event.kind),
+                KINDS.join(", ")
+            )));
+        }
+        if event.name.is_empty()
+            || event.name.len() > EVENT_NAME_BYTES_MAX
+            || event.name.chars().any(char::is_control)
+        {
+            return Err(Refusal::Malformed(format!(
+                "event name must be 1..={EVENT_NAME_BYTES_MAX} bytes with no control characters"
+            )));
+        }
+        Ok(event)
+    }
+}
+
+/// One output the router asks the gate for at a tick.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GameOutput {
+    pub device: String,
+    pub function: String,
+    pub strength: i64,
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+struct Channel {
+    value_milli: u32,
+    last_rx_ms: u64,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct Emitted {
+    strength: i64,
+    at_ms: u64,
+}
+
+type ChannelKey = (String, String);
+type TargetKey = (String, String);
+
+/// The pure router: no clock, no I/O. Time is always passed in.
+#[derive(Debug)]
+pub struct Router {
+    config: GameConfig,
+    /// `set` / `position` channels, keyed by (source, event name).
+    held: BTreeMap<ChannelKey, Channel>,
+    /// `pulse` values waiting for the next tick, keyed the same.
+    pending: BTreeMap<ChannelKey, u32>,
+    /// Latest `threshold_stop` readings, keyed the same.
+    readings: BTreeMap<ChannelKey, Channel>,
+    last_t_ms: BTreeMap<String, u64>,
+    emitted: BTreeMap<TargetKey, Emitted>,
+    last_tick_ms: Option<u64>,
+}
+
+fn to_milli(value: f64) -> Result<u32, Refusal> {
+    if !value.is_finite() || !(0.0..=1.0).contains(&value) {
+        return Err(Refusal::ValueOutOfRange {
+            value: value.to_string(),
+        });
+    }
+    let milli = (value * f64::from(MILLI)).round() as u32;
+    debug_assert!(milli <= MILLI);
+    Ok(milli)
+}
+
+impl Router {
+    pub fn new(config: GameConfig) -> Router {
+        assert!(config.sources.len() <= SOURCES_MAX);
+        assert!(config.mappings.len() <= MAPPINGS_MAX);
+        assert!((TICK_MS_MIN..=TICK_MS_MAX).contains(&config.tick_ms));
+        Router {
+            config,
+            held: BTreeMap::new(),
+            pending: BTreeMap::new(),
+            readings: BTreeMap::new(),
+            last_t_ms: BTreeMap::new(),
+            emitted: BTreeMap::new(),
+            last_tick_ms: None,
+        }
+    }
+
+    fn source(&self, id: &str) -> Option<&SourceRegistration> {
+        self.config.sources.iter().find(|source| source.id == id)
+    }
+
+    fn scaled(&self, source_id: &str, value_milli: u32, max_strength: u8) -> i64 {
+        let source = self
+            .source(source_id)
+            .expect("config validation binds every mapping to a registered source");
+        let gained = (value_milli * u32::from(source.gain_percent) / 100).min(MILLI);
+        let strength = i64::from((gained * u32::from(max_strength) + MILLI / 2) / MILLI);
+        debug_assert!(strength <= i64::from(MAX_STRENGTH_MAX));
+        strength
+    }
+
+    /// Accept one event at receive time `now_ms`, or refuse it by
+    /// name. A refused event changes no state.
+    pub fn ingest(&mut self, event: &GameEvent, now_ms: u64) -> Result<(), Refusal> {
+        if !self.config.enabled {
+            return Err(Refusal::Disabled);
+        }
+        let Some(source) = self.source(&event.source) else {
+            return Err(Refusal::UnregisteredSource(
+                crate::server::clip(&event.source).to_string(),
+            ));
+        };
+        let value_milli = to_milli(event.value)?;
+        let ceiling_milli = u32::from(source.ceiling_percent) * 10;
+        if value_milli > ceiling_milli {
+            return Err(Refusal::OverCeiling {
+                source: source.id.clone(),
+                value_milli,
+                ceiling_milli,
+            });
+        }
+        let kind = Kind::parse(&event.kind).expect("parse rejects unknown kinds");
+        let id = source.id.clone();
+        if let Some(last_t_ms) = self.last_t_ms.get(&id)
+            && event.t_ms <= *last_t_ms
+        {
+            return Err(Refusal::StaleTimestamp {
+                source: id,
+                t_ms: event.t_ms,
+                last_t_ms: *last_t_ms,
+            });
+        }
+        self.last_t_ms.insert(id.clone(), event.t_ms);
+        let key = (id, event.name.clone());
+        match kind {
+            Kind::Pulse => {
+                let slot = self.pending.entry(key).or_insert(0);
+                *slot = (*slot).max(value_milli);
+            }
+            Kind::Set | Kind::Position => {
+                self.held.insert(
+                    key,
+                    Channel {
+                        value_milli,
+                        last_rx_ms: now_ms,
+                    },
+                );
+            }
+            Kind::ThresholdStop => {
+                self.readings.insert(
+                    key,
+                    Channel {
+                        value_milli,
+                        last_rx_ms: now_ms,
+                    },
+                );
+            }
+        }
+        Ok(())
+    }
+
+    /// The session tick: apply decay and threshold suppression,
+    /// compute every mapped output, and return the ones to send now
+    /// (sorted by device then function).
+    pub fn tick(&mut self, now_ms: u64) -> Result<Vec<GameOutput>, Refusal> {
+        if !self.config.enabled {
+            return Err(Refusal::Disabled);
+        }
+        if let Some(last) = self.last_tick_ms {
+            let next_ms = last.saturating_add(self.config.tick_ms);
+            if now_ms < next_ms {
+                return Err(Refusal::TickTooFast { now_ms, next_ms });
+            }
+        }
+        self.last_tick_ms = Some(now_ms);
+        for channel in self.held.values_mut() {
+            if now_ms.saturating_sub(channel.last_rx_ms) > SILENCE_DECAY_MS {
+                channel.value_milli = 0;
+            }
+        }
+        self.readings
+            .retain(|_, channel| now_ms.saturating_sub(channel.last_rx_ms) <= SILENCE_DECAY_MS);
+        let mut wanted: BTreeMap<TargetKey, i64> = BTreeMap::new();
+        let mut pulsed: Vec<TargetKey> = Vec::new();
+        for mapping in &self.config.mappings {
+            let key = (mapping.source.clone(), mapping.event.clone());
+            let target = (mapping.device.clone(), mapping.function.clone());
+            match mapping.kind {
+                Kind::Pulse => {
+                    if let Some(value) = self.pending.get(&key) {
+                        let strength = self.scaled(&mapping.source, *value, mapping.max_strength);
+                        let slot = wanted.entry(target.clone()).or_insert(0);
+                        *slot = (*slot).max(strength);
+                        pulsed.push(target);
+                    }
+                }
+                Kind::Set | Kind::Position => {
+                    let value = self.held.get(&key).map_or(0, |channel| channel.value_milli);
+                    let strength = self.scaled(&mapping.source, value, mapping.max_strength);
+                    let slot = wanted.entry(target).or_insert(0);
+                    *slot = (*slot).max(strength);
+                }
+                Kind::ThresholdStop => {}
+            }
+        }
+        self.pending.clear();
+        // Threshold suppression overrides every other drive on the
+        // mapped target while the reading holds at or above the set
+        // point (the Automatic Edging shape).
+        for mapping in &self.config.mappings {
+            if mapping.kind != Kind::ThresholdStop {
+                continue;
+            }
+            let key = (mapping.source.clone(), mapping.event.clone());
+            let tripped = self.readings.get(&key).is_some_and(|channel| {
+                channel.value_milli >= u32::from(mapping.threshold_percent) * 10
+            });
+            if tripped {
+                wanted.insert((mapping.device.clone(), mapping.function.clone()), 0);
+            }
+        }
+        let mut outputs = Vec::new();
+        for (key, strength) in wanted {
+            let send = match self.emitted.get(&key) {
+                None => strength > 0,
+                Some(last) if last.strength != strength => true,
+                Some(last) => {
+                    strength > 0
+                        && (pulsed.contains(&key)
+                            || now_ms.saturating_sub(last.at_ms) >= REFRESH_MS)
+                }
+            };
+            if send {
+                self.emitted.insert(
+                    key.clone(),
+                    Emitted {
+                        strength,
+                        at_ms: now_ms,
+                    },
+                );
+                outputs.push(GameOutput {
+                    device: key.0,
+                    function: key.1,
+                    strength,
+                });
+            }
+        }
+        Ok(outputs)
+    }
+
+    /// Forget everything held, pending, read, and emitted: the stop
+    /// / disarm / drop path.
+    pub fn reset(&mut self) {
+        self.held.clear();
+        self.pending.clear();
+        self.readings.clear();
+        self.emitted.clear();
+    }
+}
+
+// ------------------------------------------------------------ live input
+
+/// The live input: a Unix socket the operator names, owner-only
+/// (0600) — the filesystem is the authentication, the registration
+/// table is the allowlist — and a ticker thread. Both run only when
+/// `[game] enabled = true` and a socket is configured. Mirrors the
+/// rumble live input exactly.
+pub mod live {
+    use std::io::{BufRead, BufReader, Read};
+    use std::os::unix::fs::PermissionsExt;
+    use std::os::unix::net::UnixListener;
+    use std::path::Path;
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicUsize, Ordering};
+    use std::time::{Duration, Instant};
+
+    use super::EVENT_BYTES_MAX;
+    use crate::server::Server;
+
+    /// Most concurrent source connections.
+    pub const CONNECTIONS_MAX: usize = 4;
+
+    pub fn spawn(server: Arc<Server>, socket: &str, tick_ms: u64) -> std::io::Result<()> {
+        let path = Path::new(socket);
+        if path.exists() {
+            return Err(std::io::Error::new(
+                std::io::ErrorKind::AlreadyExists,
+                format!("game socket {socket} already exists; refusing to replace it"),
+            ));
+        }
+        let listener = UnixListener::bind(path)?;
+        std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o600))?;
+        let epoch = Instant::now();
+        let now_ms = move || u64::try_from(epoch.elapsed().as_millis()).unwrap_or(u64::MAX);
+        let ticker = Arc::clone(&server);
+        std::thread::Builder::new()
+            .name("ache-game-tick".into())
+            .spawn(move || {
+                loop {
+                    std::thread::sleep(Duration::from_millis(tick_ms));
+                    let _ = ticker.game_tick(now_ms());
+                }
+            })?;
+        let open = Arc::new(AtomicUsize::new(0));
+        std::thread::Builder::new()
+            .name("ache-game-listen".into())
+            .spawn(move || {
+                for stream in listener.incoming() {
+                    let Ok(stream) = stream else { continue };
+                    if open.fetch_add(1, Ordering::SeqCst) >= CONNECTIONS_MAX {
+                        open.fetch_sub(1, Ordering::SeqCst);
+                        continue;
+                    }
+                    let server = Arc::clone(&server);
+                    let held_open = Arc::clone(&open);
+                    let reader = std::thread::Builder::new()
+                        .name("ache-game-source".into())
+                        .spawn(move || {
+                            let limit = u64::try_from(EVENT_BYTES_MAX + 1).unwrap_or(u64::MAX);
+                            let mut reader = BufReader::new(stream);
+                            let mut line = String::new();
+                            loop {
+                                line.clear();
+                                match (&mut reader).take(limit).read_line(&mut line) {
+                                    Ok(0) | Err(_) => break,
+                                    Ok(_) => {}
+                                }
+                                if !line.ends_with('\n') {
+                                    eprintln!("ache: game source sent an overlong line; closed");
+                                    break;
+                                }
+                                if let Err(error) = server.game_ingest(line.trim_end(), now_ms()) {
+                                    eprintln!("ache: {error}");
+                                }
+                            }
+                            held_open.fetch_sub(1, Ordering::SeqCst);
+                        });
+                    if reader.is_err() {
+                        open.fetch_sub(1, Ordering::SeqCst);
+                    }
+                }
+            })?;
+        Ok(())
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn config() -> GameConfig {
+        GameConfig {
+            enabled: true,
+            tick_ms: 100,
+            socket: None,
+            sources: vec![SourceRegistration {
+                id: "beat-game".into(),
+                gain_percent: 100,
+                ceiling_percent: 100,
+            }],
+            mappings: vec![
+                Mapping {
+                    source: "beat-game".into(),
+                    event: "hit".into(),
+                    kind: Kind::Pulse,
+                    device: "buttplug:1".into(),
+                    function: "Vibrate".into(),
+                    max_strength: 20,
+                    threshold_percent: 100,
+                },
+                Mapping {
+                    source: "beat-game".into(),
+                    event: "scene.intensity".into(),
+                    kind: Kind::Set,
+                    device: "buttplug:1".into(),
+                    function: "Vibrate".into(),
+                    max_strength: 10,
+                    threshold_percent: 100,
+                },
+                Mapping {
+                    source: "beat-game".into(),
+                    event: "depth".into(),
+                    kind: Kind::Position,
+                    device: "lovense:solace".into(),
+                    function: "Stroke".into(),
+                    max_strength: 20,
+                    threshold_percent: 100,
+                },
+                Mapping {
+                    source: "beat-game".into(),
+                    event: "arousal".into(),
+                    kind: Kind::ThresholdStop,
+                    device: "buttplug:1".into(),
+                    function: "Vibrate".into(),
+                    max_strength: 20,
+                    threshold_percent: 90,
+                },
+            ],
+        }
+    }
+
+    fn event(kind: &str, name: &str, value: f64, t_ms: u64) -> GameEvent {
+        GameEvent {
+            spec: SPEC.into(),
+            source: "beat-game".into(),
+            kind: kind.into(),
+            name: name.into(),
+            value,
+            t_ms,
+        }
+    }
+
+    fn out(device: &str, function: &str, strength: i64) -> GameOutput {
+        GameOutput {
+            device: device.into(),
+            function: function.into(),
+            strength,
+        }
+    }
+
+    #[test]
+    fn pulse_fires_once_at_the_next_tick() {
+        let mut router = Router::new(config());
+        router.ingest(&event("pulse", "hit", 0.5, 1), 0).unwrap();
+        assert_eq!(
+            router.tick(0).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 10)]
+        );
+        // Consumed: no re-fire; the target returns to zero once.
+        assert_eq!(
+            router.tick(100).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 0)]
+        );
+        // A fresh pulse at the same strength fires again.
+        router.ingest(&event("pulse", "hit", 0.5, 2), 150).unwrap();
+        assert_eq!(
+            router.tick(200).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 10)]
+        );
+    }
+
+    #[test]
+    fn set_holds_then_decays_after_silence() {
+        let mut router = Router::new(config());
+        router
+            .ingest(&event("set", "scene.intensity", 1.0, 1), 0)
+            .unwrap();
+        assert_eq!(
+            router.tick(0).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 10)]
+        );
+        assert_eq!(
+            router.tick(600).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 0)]
+        );
+        assert!(router.tick(700).unwrap().is_empty());
+    }
+
+    #[test]
+    fn position_scales_inside_the_travel_window() {
+        let mut router = Router::new(config());
+        router
+            .ingest(&event("position", "depth", 0.25, 1), 0)
+            .unwrap();
+        assert_eq!(
+            router.tick(0).unwrap(),
+            vec![out("lovense:solace", "Stroke", 5)]
+        );
+        router
+            .ingest(&event("position", "depth", 1.0, 2), 50)
+            .unwrap();
+        assert_eq!(
+            router.tick(100).unwrap(),
+            vec![out("lovense:solace", "Stroke", 20)]
+        );
+    }
+
+    #[test]
+    fn threshold_stop_suppresses_until_the_reading_falls() {
+        let mut router = Router::new(config());
+        router
+            .ingest(&event("set", "scene.intensity", 1.0, 1), 0)
+            .unwrap();
+        assert_eq!(
+            router.tick(0).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 10)]
+        );
+        router
+            .ingest(&event("threshold_stop", "arousal", 0.95, 2), 50)
+            .unwrap();
+        assert_eq!(
+            router.tick(100).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 0)]
+        );
+        // Still above the set point, still fed: stays zero.
+        router
+            .ingest(&event("threshold_stop", "arousal", 0.99, 3), 150)
+            .unwrap();
+        router
+            .ingest(&event("set", "scene.intensity", 1.0, 4), 150)
+            .unwrap();
+        assert!(router.tick(200).unwrap().is_empty());
+        // Reading falls: the held scene level resumes.
+        router
+            .ingest(&event("threshold_stop", "arousal", 0.5, 5), 250)
+            .unwrap();
+        assert_eq!(
+            router.tick(300).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 10)]
+        );
+    }
+
+    #[test]
+    fn unmapped_events_are_inert() {
+        let mut router = Router::new(config());
+        router
+            .ingest(&event("pulse", "unmapped", 1.0, 1), 0)
+            .unwrap();
+        router.ingest(&event("set", "unmapped", 1.0, 2), 0).unwrap();
+        assert!(router.tick(0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn event_lines_parse_with_the_spec_tag() {
+        let line = r#"{"spec":"ache.game/v1","source":"beat-game","kind":"pulse","name":"hit","value":0.5,"t_ms":7}"#;
+        assert_eq!(
+            GameEvent::parse(line).unwrap(),
+            event("pulse", "hit", 0.5, 7)
+        );
+    }
+
+    // --- adversarial --------------------------------------------------
+
+    #[test]
+    fn over_ceiling_event_is_refused_by_name_and_changes_nothing() {
+        let mut cfg = config();
+        cfg.sources[0].ceiling_percent = 60;
+        let mut router = Router::new(cfg);
+        router
+            .ingest(&event("set", "scene.intensity", 0.6, 1), 0)
+            .unwrap();
+        assert_eq!(
+            router.tick(0).unwrap(),
+            vec![out("buttplug:1", "Vibrate", 6)]
+        );
+        let refusal = router
+            .ingest(&event("pulse", "hit", 0.61, 2), 300)
+            .unwrap_err();
+        assert_eq!(refusal.name(), "over_ceiling");
+        assert!(refusal.to_error().message.contains("over_ceiling"));
+        assert!(router.tick(300).unwrap().is_empty());
+    }
+
+    #[test]
+    fn unregistered_source_is_refused_by_name() {
+        let mut router = Router::new(config());
+        let mut stranger = event("pulse", "hit", 1.0, 1);
+        stranger.source = "stranger".into();
+        assert_eq!(
+            router.ingest(&stranger, 0).unwrap_err().name(),
+            "unregistered_source"
+        );
+        assert!(router.tick(0).unwrap().is_empty());
+    }
+
+    #[test]
+    fn out_of_range_and_stale_and_fast_ticks_are_refused() {
+        let mut router = Router::new(config());
+        for value in [1.01, -0.1, f64::NAN] {
+            assert_eq!(
+                router
+                    .ingest(&event("pulse", "hit", value, 1), 0)
+                    .unwrap_err()
+                    .name(),
+                "value_out_of_range"
+            );
+        }
+        router.ingest(&event("pulse", "hit", 0.5, 10), 0).unwrap();
+        assert_eq!(
+            router
+                .ingest(&event("pulse", "hit", 0.5, 10), 50)
+                .unwrap_err()
+                .name(),
+            "stale_timestamp"
+        );
+        router.tick(100).unwrap();
+        assert_eq!(router.tick(150).unwrap_err().name(), "tick_too_fast");
+    }
+
+    #[test]
+    fn disabled_router_refuses_everything_by_name() {
+        let mut router = Router::new(GameConfig {
+            enabled: false,
+            ..config()
+        });
+        assert_eq!(
+            router
+                .ingest(&event("pulse", "hit", 0.5, 1), 0)
+                .unwrap_err()
+                .name(),
+            "game_disabled"
+        );
+        assert_eq!(router.tick(0).unwrap_err().name(), "game_disabled");
+    }
+
+    #[test]
+    fn malformed_lines_are_refused_by_name() {
+        for line in [
+            "",
+            "not json",
+            r#"{"spec":"ache.game/v2","source":"g","kind":"pulse","name":"hit","value":0,"t_ms":1}"#,
+            r#"{"spec":"ache.game/v1","source":"g","kind":"blast","name":"hit","value":0,"t_ms":1}"#,
+            r#"{"spec":"ache.game/v1","source":"g","kind":"pulse","name":"","value":0,"t_ms":1}"#,
+            r#"{"spec":"ache.game/v1","source":"g","kind":"pulse","name":"hit","value":0}"#,
+            r#"{"spec":"ache.game/v1","source":"g","kind":"pulse","name":"hit","value":0,"t_ms":1,"extra":1}"#,
+        ] {
+            assert_eq!(
+                GameEvent::parse(line).unwrap_err().name(),
+                "malformed_event",
+                "line {line:?}"
+            );
+        }
+    }
+
+    #[test]
+    fn reset_forgets_held_pending_and_readings() {
+        let mut router = Router::new(config());
+        router
+            .ingest(&event("set", "scene.intensity", 1.0, 1), 0)
+            .unwrap();
+        router.ingest(&event("pulse", "hit", 1.0, 2), 0).unwrap();
+        router.reset();
+        assert!(router.tick(0).unwrap().is_empty());
+    }
+}

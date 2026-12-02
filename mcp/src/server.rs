@@ -37,6 +37,7 @@ use crate::decide::{
     ScorePart, TOY_ID_BYTES_MAX, decide, decide_plan, decide_score, lovense_wire,
 };
 use crate::error::{AcheError, ErrorCode};
+use crate::game::{self, GameEvent};
 use crate::pattern::{Function, Pattern};
 use crate::provider::{Device, DeviceProvider, InertProvider, LovenseProvider, ProviderId};
 use crate::provider_server_api::{NoPairing, PairingProvider};
@@ -111,6 +112,11 @@ pub struct Server {
     /// Devices the rumble mappings resolved to, cached so a tick never
     /// waits on a discovery scan twice; cleared by every stop path.
     rumble_targets: Mutex<std::collections::BTreeMap<String, Device>>,
+    /// The `ache.game/v1` router (master-off unless configured on).
+    game: Mutex<game::Router>,
+    /// Devices the game mappings resolved to; same cache discipline
+    /// as `rumble_targets`.
+    game_targets: Mutex<std::collections::BTreeMap<String, Device>>,
     /// The TCode provider (KoiSync landing): disabled unless wired.
     tcode: Arc<TcodeProvider>,
     /// The XToys webhook provider (DESIGN §5.2): inert unless the
@@ -213,6 +219,7 @@ impl Server {
     pub fn new(config: Config, transport: Option<Box<dyn Transport>>) -> Server {
         let lovense = LovenseProvider::new(&config, transport);
         let rumble = rumble::Router::new(config.rumble.clone());
+        let game = game::Router::new(config.game.clone());
         Server {
             config,
             lovense: Arc::new(lovense),
@@ -239,6 +246,8 @@ impl Server {
             score: Mutex::new(None),
             rumble: Mutex::new(rumble),
             rumble_targets: Mutex::new(std::collections::BTreeMap::new()),
+            game: Mutex::new(game),
+            game_targets: Mutex::new(std::collections::BTreeMap::new()),
             tcode: Arc::new(TcodeProvider::disabled()),
             library: Mutex::new(
                 seed_library().expect("the seed library validates (session::tests gate it)"),
@@ -732,6 +741,7 @@ impl Server {
     fn send_stop_strict(&self) -> Result<bool, AcheError> {
         self.cancel_score();
         self.reset_rumble();
+        self.reset_game();
         self.cancel_program();
         let lovense = self.lovense.zero();
         let buttplug = self.buttplug.zero();
@@ -765,6 +775,7 @@ impl Server {
     fn send_stop_best_effort(&self) {
         self.cancel_score();
         self.reset_rumble();
+        self.reset_game();
         self.cancel_program();
         let lovense_failed = self.lovense.zero().is_err();
         let buttplug_failed = self.buttplug.zero().is_err();
@@ -1473,6 +1484,132 @@ impl Server {
                 feature: output.function.clone(),
                 strength: output.strength,
                 time_sec: rumble::OUTPUT_TIME_SEC,
+                toy: None,
+            }),
+            &target,
+        );
+        let plan = match decide_plan(&self.snapshot(), &intent, &target.caps()) {
+            Ok(plan) => plan,
+            Err(error) => return (denied(error), false),
+        };
+        let sent = match target.provider {
+            ProviderId::Lovense => self.lovense.send_gate_body(&lovense_wire(&plan).0),
+            ProviderId::Buttplug => self.buttplug.execute(&plan),
+            ProviderId::ServerApi => self.server_api.execute(&plan),
+            ProviderId::Tcode => self.tcode.execute(&plan),
+            ProviderId::Xtoys => self.xtoys.execute(&plan),
+        };
+        let allowed = json!({
+            "device": output.device,
+            "function": output.function,
+            "requested": output.strength,
+            "gate": { "decision": "allow", "clamped": plan.clamped() },
+            "effective": plan_effective(&plan),
+        });
+        match self.finish_output(sent, allowed) {
+            Ok(entry) => (entry, false),
+            Err(error) => {
+                let mut entry = denied(error);
+                entry["gate"] = json!({ "decision": "allow", "sent": false });
+                (entry, true)
+            }
+        }
+    }
+
+    /// Every stop path forgets held game state, exactly as it does
+    /// for rumble: after a stop, a game must send again (and the
+    /// master be re-armed) before anything moves.
+    fn reset_game(&self) {
+        self.game
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .reset();
+        self.game_targets
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .clear();
+    }
+
+    /// Accept one `ache.game/v1` event line at receive time `now_ms`,
+    /// or refuse it by name. Ingesting never sends: output happens
+    /// only at the tick.
+    pub fn game_ingest(&self, line: &str, now_ms: u64) -> Result<(), AcheError> {
+        let event = GameEvent::parse(line).map_err(|refusal| refusal.to_error())?;
+        self.game
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .ingest(&event, now_ms)
+            .map_err(|refusal| refusal.to_error())
+    }
+
+    /// The game session tick: the router decides what to emit, and
+    /// every emission passes the same `decide_plan` gate as any tool
+    /// output before its provider sees it. A deny sends nothing.
+    pub fn game_tick(&self, now_ms: u64) -> Result<Vec<Value>, AcheError> {
+        let outputs = self
+            .game
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .tick(now_ms)
+            .map_err(|refusal| refusal.to_error())?;
+        let mut report = Vec::with_capacity(outputs.len());
+        for output in outputs {
+            let (entry, dropped) = self.game_emit(&output);
+            report.push(entry);
+            if dropped {
+                break;
+            }
+        }
+        Ok(report)
+    }
+
+    fn game_target(&self, id: &str) -> Result<Device, AcheError> {
+        if let Some(device) = self
+            .game_targets
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .get(id)
+        {
+            return Ok(device.clone());
+        }
+        let device = self.resolve_device(id)?;
+        self.game_targets
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner())
+            .insert(id.to_string(), device.clone());
+        Ok(device)
+    }
+
+    /// Gate and send one game emission. Returns the report entry and
+    /// whether the send failed (a session drop). A twin of
+    /// `rumble_emit`: the gate path is identical by construction.
+    fn game_emit(&self, output: &game::GameOutput) -> (Value, bool) {
+        let denied = |error: AcheError| {
+            json!({
+                "device": output.device,
+                "function": output.function,
+                "requested": output.strength,
+                "gate": { "decision": "deny" },
+                "error": error.to_json()["error"],
+            })
+        };
+        let target = match self.game_target(&output.device) {
+            Ok(target) => target,
+            Err(error) => return (denied(error), false),
+        };
+        let _output = self.output_lock.lock().unwrap();
+        if self.score_running() {
+            let error = AcheError::new(
+                ErrorCode::RequestInvalid,
+                "stop the running score before game output",
+            );
+            return (denied(error), false);
+        }
+        let intent = retarget(
+            OutputIntent::Function(FunctionIntent {
+                feature: output.function.clone(),
+                strength: output.strength,
+                time_sec: game::OUTPUT_TIME_SEC,
                 toy: None,
             }),
             &target,
@@ -5540,5 +5677,219 @@ mod program_tests {
             "ache_program_stop",
             "ache_program_event"
         ]));
+    }
+}
+
+// The ache.game/v1 battery: the game router behind the real server,
+// the gate, and the providers — mirroring the rumble battery,
+// including the two positive controls the lane was gated on (an
+// over-ceiling game event refused; a disarmed-state event producing
+// silence).
+#[cfg(test)]
+mod game_tests {
+    use super::*;
+    use crate::game::{GameConfig, Kind, Mapping, SourceRegistration};
+    use crate::provider::FakeButtplug;
+    use crate::transport::MockTransport;
+
+    fn game_config(ceiling_percent: u8) -> GameConfig {
+        let map =
+            |event: &str, kind: Kind, device: &str, function: &str, max_strength: u8| Mapping {
+                source: "beat-game".into(),
+                event: event.into(),
+                kind,
+                device: device.into(),
+                function: function.into(),
+                max_strength,
+                threshold_percent: 90,
+            };
+        GameConfig {
+            enabled: true,
+            tick_ms: 100,
+            socket: None,
+            sources: vec![SourceRegistration {
+                id: "beat-game".into(),
+                gain_percent: 100,
+                ceiling_percent,
+            }],
+            mappings: vec![
+                map("hit", Kind::Pulse, "buttplug:1", "Vibrate", 20),
+                map("scene.intensity", Kind::Set, "buttplug:1", "Vibrate", 10),
+                map("spin", Kind::Position, "buttplug:1", "Rotate", 20),
+                map("arousal", Kind::ThresholdStop, "buttplug:1", "Vibrate", 20),
+            ],
+        }
+    }
+
+    type Rig = (Server, Arc<Mutex<Vec<AllowedOutput>>>);
+
+    fn rig(config: Config) -> Rig {
+        let fake = FakeButtplug::new();
+        let executed = fake.executed_log();
+        let server =
+            Server::new(config, Some(Box::new(MockTransport::new()))).with_buttplug(Box::new(fake));
+        (server, executed)
+    }
+
+    fn armed_rig(ceiling_percent: u8) -> Rig {
+        let rig = rig(Config {
+            game: game_config(ceiling_percent),
+            ..Config::default()
+        });
+        rig.0.arm().unwrap();
+        rig
+    }
+
+    fn line(kind: &str, name: &str, value: f64, t_ms: u64) -> String {
+        format!(
+            r#"{{"spec":"ache.game/v1","source":"beat-game","kind":"{kind}","name":"{name}","value":{value},"t_ms":{t_ms}}}"#
+        )
+    }
+
+    fn func(feature: &str, strength: i64) -> AllowedOutput {
+        AllowedOutput::Function {
+            feature: feature.into(),
+            strength,
+            time_sec: game::OUTPUT_TIME_SEC,
+            toy: "buttplug:1".into(),
+            clamped: false,
+        }
+    }
+
+    // --- validation ---------------------------------------------------
+
+    #[test]
+    fn game_events_reach_the_device_only_through_the_gate_at_the_tick() {
+        let (server, executed) = armed_rig(100);
+        server
+            .game_ingest(&line("pulse", "hit", 0.5, 1), 0)
+            .unwrap();
+        assert!(executed.lock().unwrap().is_empty(), "ingest never sends");
+        let report = server.game_tick(0).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0]["gate"]["decision"], "allow");
+        assert_eq!(*executed.lock().unwrap(), vec![func("Vibrate", 10)]);
+        assert!(server.output_active());
+    }
+
+    #[test]
+    fn position_events_drive_their_function_through_the_gate() {
+        let (server, executed) = armed_rig(100);
+        server
+            .game_ingest(&line("position", "spin", 0.25, 1), 0)
+            .unwrap();
+        let report = server.game_tick(0).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(*executed.lock().unwrap(), vec![func("Rotate", 5)]);
+    }
+
+    #[test]
+    fn threshold_stop_zeroes_the_mapped_output_through_the_gate() {
+        let (server, executed) = armed_rig(100);
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 1), 0)
+            .unwrap();
+        assert_eq!(server.game_tick(0).unwrap().len(), 1);
+        server
+            .game_ingest(&line("threshold_stop", "arousal", 0.95, 2), 50)
+            .unwrap();
+        let report = server.game_tick(100).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0]["gate"]["decision"], "allow");
+        assert_eq!(
+            *executed.lock().unwrap(),
+            vec![func("Vibrate", 10), func("Vibrate", 0)]
+        );
+    }
+
+    // --- adversarial: the two positive controls ------------------------
+
+    #[test]
+    fn positive_control_over_ceiling_game_event_is_refused() {
+        // Router level: the source's registered ceiling refuses.
+        let (server, executed) = armed_rig(50);
+        let error = server
+            .game_ingest(&line("pulse", "hit", 0.51, 1), 0)
+            .unwrap_err();
+        assert!(error.message.contains("over_ceiling"), "{}", error.message);
+        assert!(server.game_tick(0).unwrap().is_empty());
+        assert!(executed.lock().unwrap().is_empty());
+        // Gate level: under the source ceiling but over the operator's
+        // global intensity ceiling, decide() refuses — never clamps.
+        let (server, executed) = rig(Config {
+            intensity_ceiling: 5,
+            game: game_config(100),
+            ..Config::default()
+        });
+        server.arm().unwrap();
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 1), 0)
+            .unwrap();
+        let report = server.game_tick(0).unwrap();
+        assert_eq!(report.len(), 1);
+        assert_eq!(report[0]["gate"]["decision"], "deny");
+        assert_eq!(report[0]["error"]["code"], "over_ceiling");
+        assert!(executed.lock().unwrap().is_empty());
+        assert!(!server.output_active());
+    }
+
+    #[test]
+    fn positive_control_disarmed_game_event_produces_silence() {
+        let (server, executed) = rig(Config {
+            game: game_config(100),
+            ..Config::default()
+        });
+        server
+            .game_ingest(&line("pulse", "hit", 1.0, 1), 0)
+            .unwrap();
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 2), 0)
+            .unwrap();
+        let report = server.game_tick(0).unwrap();
+        // Both events land on one (device, function) and combine by
+        // maximum into a single emission — which the gate denies.
+        assert_eq!(report.len(), 1);
+        for entry in &report {
+            assert_eq!(entry["gate"]["decision"], "deny");
+            assert_eq!(entry["error"]["code"], "not_armed");
+        }
+        assert!(executed.lock().unwrap().is_empty());
+        assert!(!server.output_active());
+    }
+
+    #[test]
+    fn master_off_by_default_game_is_refused_before_any_state() {
+        let (server, _) = rig(Config::default());
+        let error = server
+            .game_ingest(&line("pulse", "hit", 1.0, 1), 0)
+            .unwrap_err();
+        assert!(error.message.contains("game_disabled"), "{}", error.message);
+    }
+
+    #[test]
+    fn unregistered_game_source_is_refused_by_name() {
+        let (server, executed) = armed_rig(100);
+        let stranger = r#"{"spec":"ache.game/v1","source":"stranger","kind":"pulse","name":"hit","value":1,"t_ms":1}"#;
+        let error = server.game_ingest(stranger, 0).unwrap_err();
+        assert!(
+            error.message.contains("unregistered_source"),
+            "{}",
+            error.message
+        );
+        assert!(executed.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn stop_forgets_held_game_state_and_rearm_does_not_resume_it() {
+        let (server, executed) = armed_rig(100);
+        server
+            .game_ingest(&line("set", "scene.intensity", 1.0, 1), 0)
+            .unwrap();
+        assert_eq!(server.game_tick(0).unwrap().len(), 1);
+        server.stop().unwrap();
+        server.arm().unwrap();
+        assert!(server.game_tick(100).unwrap().is_empty());
+        assert!(server.game_tick(500).unwrap().is_empty());
+        assert_eq!(executed.lock().unwrap().len(), 1);
     }
 }
