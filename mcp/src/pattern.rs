@@ -36,6 +36,7 @@ pub enum Function {
     AirPulse,
     Suction,
     Rotate,
+    Oscillate,
     StrokeSpeed,
     StrokePosition,
     Inflate,
@@ -48,11 +49,12 @@ pub enum Function {
 }
 
 impl Function {
-    pub const ALL: [Function; 13] = [
+    pub const ALL: [Function; 14] = [
         Function::Vibrate,
         Function::AirPulse,
         Function::Suction,
         Function::Rotate,
+        Function::Oscillate,
         Function::StrokeSpeed,
         Function::StrokePosition,
         Function::Inflate,
@@ -71,6 +73,7 @@ impl Function {
             Function::AirPulse => "AirPulse",
             Function::Suction => "Suction",
             Function::Rotate => "Rotate",
+            Function::Oscillate => "Oscillate",
             Function::StrokeSpeed => "StrokeSpeed",
             Function::StrokePosition => "StrokePosition",
             Function::Inflate => "Inflate",
@@ -107,6 +110,7 @@ impl Function {
             Function::Vibrate => Some("Vibrate"),
             Function::AirPulse | Function::Suction => Some("Suction"),
             Function::Rotate => Some("Rotate"),
+            Function::Oscillate => Some("Oscillate"),
             Function::StrokeSpeed => Some("Thrusting"),
             Function::StrokePosition => Some("Stroke"),
             Function::Inflate => Some("Pump"),
@@ -519,6 +523,34 @@ mod tests {
             "format": PATTERN_FORMAT, "id": "t", "function": "Vibrate",
             "sections": [{"blocks": blocks}], "loop": "once"
         })
+    }
+
+    // --- Oscillate (character-scripts lane gap 1, cured here) --------
+
+    #[test]
+    fn oscillate_is_a_pattern_function_bound_to_the_gate_feature() {
+        // The gap: ache.pattern/v1 had no Oscillate function and no
+        // function mapped to the Oscillate gate feature, so an
+        // oscillation device lane (the Osci 2 lane in the character
+        // profiles) could not be bound by a program. The variant +
+        // mapping cure both halves.
+        let function = Function::parse("Oscillate").unwrap();
+        assert_eq!(function.as_str(), "Oscillate");
+        assert_eq!(function.gate_feature(), Some("Oscillate"));
+        assert!(Function::ALL.contains(&function));
+        // A pattern authored for Oscillate loads whole.
+        let mut spec = basic(json!([
+            {"kind": "sine", "top": 80, "bottom": 20, "duration_ms": 2000, "speed": 1.0}
+        ]));
+        spec["function"] = json!("Oscillate");
+        let pattern = Pattern::from_json(&spec).unwrap();
+        assert_eq!(pattern.function(), Function::Oscillate);
+        // Binding law is unchanged: an Oscillate pattern compiles
+        // against an Oscillate binding (and Generic against it),
+        // not against an unrelated one.
+        assert!(Function::Oscillate.compiles_against(Function::Oscillate));
+        assert!(Function::Generic.compiles_against(Function::Oscillate));
+        assert!(!Function::Vibrate.compiles_against(Function::Oscillate));
     }
 
     // --- validation (V1, V2) -----------------------------------------
