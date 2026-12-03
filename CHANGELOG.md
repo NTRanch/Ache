@@ -29,6 +29,22 @@ crate version in `mcp/Cargo.toml`.
   gate refuses it by name; it is never folded into a motor
   modality. Other providers' device JSON is byte-unchanged.
 
+- Boudoir → ache loader bridge (openble-ache tranche G5): the
+  `ache-boudoir-load` bin fetches an enrolled `haptic-template/1`
+  character-profile from a boudoir catalogue over the catalogue
+  server's stdio surface, verifies it against the caller's pinned
+  freeze plus the enrolment law (provenance, canon_source, pattern
+  formats, kind), and loads each pattern into `ache_program_load`
+  on a default-config ache session — loading validates and hashes
+  only, so the bridge is safe while disarmed. A tampered or
+  drifted artefact refuses by name (BDR-FREEZE from the catalogue,
+  BRIDGE-FREEZE on pin drift, BRIDGE-PROVENANCE on an
+  unprovenanced artefact); the gate battery is
+  `mcp/scripts/boudoir-bridge-gates.sh` (round-trip identity
+  against the examples control arm, twin-run determinism, and the
+  planted refusals). No new tools; the server surface is
+  unchanged.
+
 ## 1.6.0 — 2026-11-30 — over-ceiling refusal, Android landing, IoST/BLE census
 
 A minor release: new capability and an Owner-ruled safety amendment,
