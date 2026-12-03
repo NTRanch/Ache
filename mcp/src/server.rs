@@ -123,6 +123,10 @@ pub struct Server {
     /// operator enabled it in config and production wiring replaced
     /// it. Inert is its default state in every sense.
     xtoys: Arc<dyn DeviceProvider>,
+    /// The generic-BLE provider (ble-device-profile/1): inert unless
+    /// the operator enabled it in config and production wiring
+    /// replaced it.
+    ble: Arc<dyn DeviceProvider>,
     /// Loaded frozen specs, seeded with the estate library.
     library: Mutex<Library>,
     /// The current (or last) program run.
@@ -241,6 +245,11 @@ impl Server {
                 "xtoys provider is disabled by configuration \
                  ([xtoys] enabled = false); local routes remain the default",
             )),
+            ble: Arc::new(InertProvider::disabled(
+                ProviderId::Ble,
+                "ble provider is disabled by configuration \
+                 ([ble] enabled = false); local routes remain the default",
+            )),
             state: Arc::new(Mutex::new(SafetyState::new())),
             output_lock: Arc::new(Mutex::new(())),
             score: Mutex::new(None),
@@ -291,6 +300,13 @@ impl Server {
         self
     }
 
+    /// Wire the generic-BLE provider behind the seam.
+    #[must_use]
+    pub fn with_ble(mut self, ble: Box<dyn DeviceProvider>) -> Server {
+        self.ble = Arc::from(ble);
+        self
+    }
+
     fn lock_state(&self) -> MutexGuard<'_, SafetyState> {
         // A poisoned lock only means a thread panicked mid-update; the
         // state value is still coherent, so keep serving.
@@ -309,6 +325,7 @@ impl Server {
             || self.server_api.probe().available
             || self.tcode.probe().available
             || self.xtoys.probe().available
+            || self.ble.probe().available
     }
 
     fn snapshot(&self) -> crate::decide::GateSnapshot {
@@ -529,6 +546,7 @@ impl Server {
                 "serverapi": self.server_api.probe().to_json(),
                 "tcode": self.tcode.probe().to_json(),
                 "xtoys": self.xtoys.probe().to_json(),
+                "ble": self.ble.probe().to_json(),
             },
             "server": { "name": SERVER_NAME, "version": SERVER_VERSION },
         })
@@ -567,6 +585,7 @@ impl Server {
             self.server_api.as_ref() as &dyn DeviceProvider,
             self.tcode.as_ref() as &dyn DeviceProvider,
             self.xtoys.as_ref() as &dyn DeviceProvider,
+            self.ble.as_ref() as &dyn DeviceProvider,
         ] {
             let probe = provider.probe();
             let mut entry = Map::new();
@@ -652,11 +671,13 @@ impl Server {
             self.tcode.as_ref()
         } else if id.starts_with("xtoys:") {
             self.xtoys.as_ref()
+        } else if id.starts_with("ble:") {
+            self.ble.as_ref()
         } else {
             return Err(AcheError::new(
                 ErrorCode::RequestInvalid,
                 format!(
-                    "device id {id:?} must start with `lovense:`, `buttplug:`, `serverapi:`, `tcode:`, or `xtoys:`"
+                    "device id {id:?} must start with `lovense:`, `buttplug:`, `serverapi:`, `tcode:`, `xtoys:`, or `ble:`"
                 ),
             ));
         };
@@ -748,19 +769,27 @@ impl Server {
         let server_api = self.server_api.zero();
         let tcode = self.tcode.zero();
         let xtoys = self.xtoys.zero();
-        match (lovense, buttplug, server_api, tcode, xtoys) {
+        let ble = self.ble.zero();
+        match (lovense, buttplug, server_api, tcode, xtoys, ble) {
             (
                 Ok(lovense_sent),
                 Ok(buttplug_sent),
                 Ok(server_api_sent),
                 Ok(tcode_sent),
                 Ok(xtoys_sent),
-            ) => Ok(lovense_sent || buttplug_sent || server_api_sent || tcode_sent || xtoys_sent),
-            (Err(error), _, _, _, _)
-            | (_, Err(error), _, _, _)
-            | (_, _, Err(error), _, _)
-            | (_, _, _, Err(error), _)
-            | (_, _, _, _, Err(error)) => {
+                Ok(ble_sent),
+            ) => Ok(lovense_sent
+                || buttplug_sent
+                || server_api_sent
+                || tcode_sent
+                || xtoys_sent
+                || ble_sent),
+            (Err(error), _, _, _, _, _)
+            | (_, Err(error), _, _, _, _)
+            | (_, _, Err(error), _, _, _)
+            | (_, _, _, Err(error), _, _)
+            | (_, _, _, _, Err(error), _)
+            | (_, _, _, _, _, Err(error)) => {
                 self.lock_state().on_session_drop();
                 Err(error)
             }
@@ -782,7 +811,14 @@ impl Server {
         let server_api_failed = self.server_api.zero().is_err();
         let tcode_failed = self.tcode.zero().is_err();
         let xtoys_failed = self.xtoys.zero().is_err();
-        if lovense_failed || buttplug_failed || server_api_failed || tcode_failed || xtoys_failed {
+        let ble_failed = self.ble.zero().is_err();
+        if lovense_failed
+            || buttplug_failed
+            || server_api_failed
+            || tcode_failed
+            || xtoys_failed
+            || ble_failed
+        {
             self.lock_state().on_session_drop();
         }
     }
@@ -898,6 +934,19 @@ impl Server {
                     }),
                 )
             }
+            ProviderId::Ble => {
+                let effective = plan_effective(&plan);
+                self.finish_output(
+                    self.ble.execute(&plan),
+                    json!({
+                        "sent": true,
+                        "provider": "ble",
+                        "device": target.id,
+                        "gate": { "decision": "allow", "clamped": clamped },
+                        "effective": effective,
+                    }),
+                )
+            }
         }
     }
 
@@ -931,9 +980,10 @@ impl Server {
                     ProviderId::ServerApi => {
                         device.id.strip_prefix("serverapi:").unwrap().to_string()
                     }
-                    ProviderId::Buttplug | ProviderId::Tcode | ProviderId::Xtoys => {
-                        device.id.clone()
-                    }
+                    ProviderId::Buttplug
+                    | ProviderId::Tcode
+                    | ProviderId::Xtoys
+                    | ProviderId::Ble => device.id.clone(),
                 };
                 targets.push((device.id.clone(), selector, device.caps()));
                 devices.push(device);
@@ -970,6 +1020,7 @@ impl Server {
                 ProviderId::ServerApi => self.server_api.clone(),
                 ProviderId::Tcode => self.tcode.clone(),
                 ProviderId::Xtoys => self.xtoys.clone(),
+                ProviderId::Ble => self.ble.clone(),
             };
             let run = run.clone();
             let output_lock = self.output_lock.clone();
@@ -979,6 +1030,7 @@ impl Server {
             let server_api = self.server_api.clone();
             let tcode = self.tcode.clone();
             let xtoys = self.xtoys.clone();
+            let ble = self.ble.clone();
             let rumble = Arc::clone(&self.rumble);
             let rumble_targets = Arc::clone(&self.rumble_targets);
             let game = Arc::clone(&self.game);
@@ -1012,6 +1064,7 @@ impl Server {
                                 let _ = server_api.zero();
                                 let _ = tcode.zero();
                                 let _ = xtoys.zero();
+                                let _ = ble.zero();
                                 drain_input_routers(&rumble, &rumble_targets, &game, &game_targets);
                                 return;
                             }
@@ -1051,6 +1104,7 @@ impl Server {
                         let _ = server_api.zero();
                         let _ = tcode.zero();
                         let _ = xtoys.zero();
+                        let _ = ble.zero();
                         drain_input_routers(&rumble, &rumble_targets, &game, &game_targets);
                         return;
                     }
@@ -1284,6 +1338,7 @@ impl Server {
             server_api: Arc::clone(&self.server_api),
             tcode: Arc::clone(&self.tcode),
             xtoys: Arc::clone(&self.xtoys),
+            ble: Arc::clone(&self.ble),
             rumble: Arc::clone(&self.rumble),
             rumble_targets: Arc::clone(&self.rumble_targets),
             game: Arc::clone(&self.game),
@@ -1520,6 +1575,7 @@ impl Server {
             ProviderId::ServerApi => self.server_api.execute(&plan),
             ProviderId::Tcode => self.tcode.execute(&plan),
             ProviderId::Xtoys => self.xtoys.execute(&plan),
+            ProviderId::Ble => self.ble.execute(&plan),
         };
         let allowed = json!({
             "device": output.device,
@@ -1654,6 +1710,7 @@ impl Server {
             ProviderId::ServerApi => self.server_api.execute(&plan),
             ProviderId::Tcode => self.tcode.execute(&plan),
             ProviderId::Xtoys => self.xtoys.execute(&plan),
+            ProviderId::Ble => self.ble.execute(&plan),
         };
         let allowed = json!({
             "device": output.device,
@@ -1745,6 +1802,7 @@ struct ProgramWorker {
     server_api: Arc<dyn DeviceProvider>,
     tcode: Arc<TcodeProvider>,
     xtoys: Arc<dyn DeviceProvider>,
+    ble: Arc<dyn DeviceProvider>,
     rumble: Arc<Mutex<rumble::Router>>,
     rumble_targets: Arc<Mutex<std::collections::BTreeMap<String, Device>>>,
     game: Arc<Mutex<game::Router>>,
@@ -1781,6 +1839,7 @@ impl ProgramWorker {
             self.server_api.zero().is_err(),
             self.tcode.zero().is_err(),
             self.xtoys.zero().is_err(),
+            self.ble.zero().is_err(),
         ];
         failed.iter().any(|f| *f)
     }
@@ -1793,6 +1852,7 @@ impl ProgramWorker {
                 ProviderId::ServerApi => self.server_api.execute(plan),
                 ProviderId::Tcode => self.tcode.execute(plan),
                 ProviderId::Xtoys => self.xtoys.execute(plan),
+                ProviderId::Ble => self.ble.execute(plan),
             },
             Gated::Axes { frame, .. } => self.tcode.execute_axes(frame),
         }
@@ -1922,7 +1982,9 @@ fn retarget(intent: OutputIntent, device: &Device) -> OutputIntent {
             .strip_prefix("serverapi:")
             .unwrap_or(&device.id)
             .to_string(),
-        ProviderId::Buttplug | ProviderId::Tcode | ProviderId::Xtoys => device.id.clone(),
+        ProviderId::Buttplug | ProviderId::Tcode | ProviderId::Xtoys | ProviderId::Ble => {
+            device.id.clone()
+        }
     };
     match intent {
         OutputIntent::Function(mut intent) => {

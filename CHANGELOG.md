@@ -26,6 +26,33 @@ crate version in `mcp/Cargo.toml`.
   config section itself and provider-set wiring (the T4
   named remainder), and any live BLE backend. No existing
   behaviour changes.
+  programme, Rust landing tranche, 2026-12-03): the remainder
+  named by the T4 loader landing lands. A `[ble]` config
+  section declares `[[ble.device]]` bindings (frozen profile
+  id, identity anchor, per-channel ceilings — narrow, never
+  widen) over a `profiles_dir`; `ProviderId::Ble` joins the
+  provider set behind the one `decide()` gate on every surface
+  (unified output, scores, programs, rumble, game, both stop
+  paths), opt-in and off by default. The runtime is
+  stop-exact: a channel's stop resolves through its frozen
+  profile — a combined-stop channel stops by writing the
+  declared `stop.via` characteristic and bytes, never its own
+  inert stop; an unconfirmed stop latches the route off until
+  the supervised recheck (reconnect, via-aware stop,
+  machine-verified zero) confirms it. Derived (oscillation)
+  channels are carried unmapped and refused at execution by
+  name (`derived_channel_runtime_unmodelled`) — never silently
+  driven as plain channels. The enrolment machinery lands
+  with it: the wizard and the enrolment-mode gate as
+  `ble_enrol`, the simulator fleet as `ble_sim`, and the
+  `ache-ble-enrol` operator bin; the Rust suites replay the
+  Python T3/A1 scenarios record-for-record and byte-for-byte
+  against the frozen ground truth. No live BLE backend is
+  compiled in yet: under real transport the provider's
+  operations refuse by name (T6 hardware tranche,
+  HELD-UNTESTED); under mock transport it scans an empty
+  radio. No existing behaviour changes; the surface stays 16
+  tools.
 - Generic-BLE device profiles, loader half (generic-BLE
   provider programme tranche T4, 2026-12-03): a new private
   module `provider_ble` lands the `ble-device-profile/1`

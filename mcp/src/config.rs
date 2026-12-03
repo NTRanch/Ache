@@ -102,6 +102,10 @@ pub struct Config {
     pub tcode: TcodeConfig,
     /// The XToys webhook provider (DESIGN §5.2). Off by default.
     pub xtoys: XtoysConfig,
+    /// The generic-BLE provider: frozen `ble-device-profile/1`
+    /// profiles bound to units by `[[ble.device]]` declarations.
+    /// Off by default — an enrolled fleet is an explicit opt-in.
+    pub ble: BleConfig,
 }
 
 /// The `[xtoys]` section, validated: the XToys webhook provider's
@@ -171,6 +175,51 @@ impl Default for XtoysConfig {
     }
 }
 
+/// The `[ble]` section, validated: the generic-BLE provider's
+/// posture and its device bindings. A binding names a frozen
+/// profile (by profile id, resolved in `profiles_dir`), the
+/// identity anchor the profile was enrolled under, and per-channel
+/// ceilings. Ceilings narrow, never widen: a ceiling above the
+/// profile's unified maximum refuses the whole config at provider
+/// construction (provider_ble's binding resolution).
+///
+/// `profiles_dir` is a production addition: the reference
+/// skeleton's config admitted only `enabled` + `device` because
+/// its caller supplied the profiles; the production provider
+/// loads them from this directory.
+#[derive(Clone, Debug, PartialEq, Eq, Default)]
+pub struct BleConfig {
+    /// Whether the provider runs at all. Default OFF.
+    pub enabled: bool,
+    /// Directory holding the frozen `ble-device-profile/1` JSON
+    /// profiles. Empty means no profiles are loadable.
+    pub profiles_dir: String,
+    /// The declared bindings, in declaration order.
+    pub devices: Vec<BleDeviceDecl>,
+}
+
+/// One `[[ble.device]]` binding.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BleDeviceDecl {
+    /// The frozen profile's id.
+    pub profile: String,
+    /// The identity anchor the profile was enrolled under; it
+    /// must equal the profile's own anchor.
+    pub anchor: String,
+    /// Per-channel ceilings, in declaration order.
+    pub channels: Vec<BleChannelDecl>,
+}
+
+/// One `[[ble.device.channel]]` ceiling. The ceiling is required:
+/// a binding that does not state its ceiling for a channel does
+/// not bind that channel's full range by accident.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct BleChannelDecl {
+    pub name: String,
+    /// Unified-scale ceiling, 0..= the profile's unified maximum.
+    pub ceiling: u32,
+}
+
 /// Which byte link the TCode provider opens in real mode.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum TcodeLinkKind {
@@ -230,6 +279,7 @@ impl Default for Config {
             game: GameConfig::default(),
             tcode: TcodeConfig::default(),
             xtoys: XtoysConfig::default(),
+            ble: BleConfig::default(),
         }
     }
 }
@@ -251,6 +301,7 @@ struct RawConfig {
     game: Option<RawGame>,
     tcode: Option<RawTcode>,
     xtoys: Option<RawXtoys>,
+    ble: Option<RawBle>,
 }
 
 /// The `[rumble]` section: the `ache.rumble/v1` input. Sources and
@@ -553,6 +604,102 @@ fn validate_xtoys(raw: RawXtoys) -> Result<XtoysConfig> {
     })
 }
 
+/// The `[ble]` section. Same fail-closed discipline as the top
+/// level — unknown keys refuse at every level.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBle {
+    enabled: Option<bool>,
+    profiles_dir: Option<String>,
+    #[serde(default)]
+    device: Vec<RawBleDevice>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBleDevice {
+    profile: String,
+    anchor: String,
+    #[serde(default)]
+    channel: Vec<RawBleChannel>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawBleChannel {
+    name: String,
+    ceiling: Option<i64>,
+}
+
+/// Validate the `[ble]` section. Structural law only — the
+/// binding-versus-profile law (anchor equality, unknown channels,
+/// widening ceilings) is provider_ble's binding resolution, which
+/// refuses at provider construction with the same codes.
+fn validate_ble(raw: RawBle) -> Result<BleConfig> {
+    let defaults = BleConfig::default();
+    let mut anchors: Vec<String> = Vec::new();
+    let mut devices = Vec::new();
+    for raw_device in raw.device {
+        if raw_device.profile.is_empty() {
+            return invalid(
+                "ble.device.profile",
+                "a binding must name a frozen profile id",
+            );
+        }
+        if raw_device.anchor.is_empty() {
+            return invalid(
+                "ble.device.anchor",
+                "a binding must name the profile's identity anchor",
+            );
+        }
+        if anchors.contains(&raw_device.anchor) {
+            return invalid(
+                "ble.device.anchor",
+                format!(
+                    "duplicate device anchor '{}' in [ble] config",
+                    raw_device.anchor
+                ),
+            );
+        }
+        anchors.push(raw_device.anchor.clone());
+        let mut channels = Vec::new();
+        for raw_channel in raw_device.channel {
+            if raw_channel.name.is_empty() {
+                return invalid(
+                    "ble.device.channel.name",
+                    "a channel ceiling must name its channel",
+                );
+            }
+            let ceiling = match raw_channel.ceiling {
+                Some(value) if (0..=i64::from(u32::MAX)).contains(&value) => value as u32,
+                _ => {
+                    return invalid(
+                        "ble.device.channel.ceiling",
+                        format!(
+                            "ceiling for channel '{}' must be a non-negative integer",
+                            raw_channel.name
+                        ),
+                    );
+                }
+            };
+            channels.push(BleChannelDecl {
+                name: raw_channel.name,
+                ceiling,
+            });
+        }
+        devices.push(BleDeviceDecl {
+            profile: raw_device.profile,
+            anchor: raw_device.anchor,
+            channels,
+        });
+    }
+    Ok(BleConfig {
+        enabled: raw.enabled.unwrap_or(defaults.enabled),
+        profiles_dir: raw.profiles_dir.unwrap_or(defaults.profiles_dir),
+        devices,
+    })
+}
+
 /// The `[buttplug]` section: the embedded Buttplug provider's knobs.
 /// Same fail-closed discipline as the top level — unknown keys refuse.
 #[derive(Deserialize)]
@@ -717,6 +864,10 @@ impl Config {
             xtoys: match raw.xtoys {
                 None => XtoysConfig::default(),
                 Some(section) => validate_xtoys(section)?,
+            },
+            ble: match raw.ble {
+                None => BleConfig::default(),
+                Some(section) => validate_ble(section)?,
             },
         })
     }

@@ -46,6 +46,10 @@ pub enum ProviderId {
     /// synchronous dispatch with acknowledged zero, NOT a synchronous
     /// zero — see `provider_xtoys`.
     Xtoys,
+    /// The generic-BLE provider: units enrolled as frozen
+    /// `ble-device-profile/1` profiles and driven over direct BLE.
+    /// Opt-in, off by default; see `provider_ble`.
+    Ble,
 }
 
 impl ProviderId {
@@ -56,6 +60,7 @@ impl ProviderId {
             ProviderId::ServerApi => "serverapi",
             ProviderId::Tcode => "tcode",
             ProviderId::Xtoys => "xtoys",
+            ProviderId::Ble => "ble",
         }
     }
 }

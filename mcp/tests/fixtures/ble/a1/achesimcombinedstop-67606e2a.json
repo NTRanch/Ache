@@ -1,0 +1,241 @@
+{
+ "channels": [
+  {
+   "capability": "Rotate",
+   "char_uuid": "0000a024-0000-1000-8000-00805f9b34fb",
+   "device_max": 20,
+   "family": "A",
+   "hold_behaviour": "persists",
+   "max_pulse_ms": 1000,
+   "name": "rotate",
+   "notify_uuid": "0000a025-0000-1000-8000-00805f9b34fb",
+   "range_note": "unverified-stop",
+   "service_uuid": "0000a023-0000-1000-8000-00805f9b34fb",
+   "stop": {
+    "evidence": "stop attested not-stopped at enrolment; channel carried unmapped",
+    "verified": false
+   },
+   "unified_max": 20,
+   "verb": "Rotate"
+  },
+  {
+   "capability": "Vibrate",
+   "char_uuid": "0000a022-0000-1000-8000-00805f9b34fb",
+   "device_max": 1,
+   "family": "C",
+   "hold_behaviour": "persists",
+   "max_pulse_ms": 1000,
+   "name": "vibrate",
+   "notify_uuid": null,
+   "range_note": "conservative",
+   "service_uuid": "0000a021-0000-1000-8000-00805f9b34fb",
+   "stop": {
+    "evidence": "attestation + state read-back; combined stop exercised per channel; documented combined stop exercised from a live state on this channel and recorded as this channel's stop encoding",
+    "verified": true,
+    "via": {
+     "bytes_hex": "00",
+     "char_uuid": "0000a042-0000-1000-8000-00805f9b34fb",
+     "kind": "combined"
+    }
+   },
+   "unified_max": 1,
+   "verb": null
+  }
+ ],
+ "device_name": "AcheSimCombinedStop",
+ "enrolment": {
+  "attestations": 22,
+  "excluded": [],
+  "outcome": "enrolled",
+  "ranking": [
+   {
+    "char_uuid": "0000a024-0000-1000-8000-00805f9b34fb",
+    "order": 0,
+    "service_uuid": "0000a023-0000-1000-8000-00805f9b34fb",
+    "tier": 1
+   },
+   {
+    "char_uuid": "0000a022-0000-1000-8000-00805f9b34fb",
+    "order": 1,
+    "service_uuid": "0000a021-0000-1000-8000-00805f9b34fb",
+    "tier": 3
+   },
+   {
+    "char_uuid": "0000a042-0000-1000-8000-00805f9b34fb",
+    "order": 2,
+    "service_uuid": "0000a041-0000-1000-8000-00805f9b34fb",
+    "tier": 3
+   }
+  ],
+  "steps": [
+   {
+    "attested_stopped": false,
+    "attested_vibrated": false,
+    "char_uuid": "0000a024-0000-1000-8000-00805f9b34fb",
+    "encoding": "A:Vibrate",
+    "evidence": "encoding did not actuate; stop determination moot",
+    "level": 1,
+    "level_replies": [
+     "756e6b6f776e2c"
+    ],
+    "phase": "min",
+    "readback": 0,
+    "service_uuid": "0000a023-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [
+     "756e6b6f776e2c"
+    ],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": false,
+    "attested_vibrated": true,
+    "char_uuid": "0000a024-0000-1000-8000-00805f9b34fb",
+    "encoding": "A:Rotate",
+    "evidence": "stop attested not-stopped at enrolment",
+    "level": 1,
+    "level_replies": [
+     "4f4b3b"
+    ],
+    "phase": "min",
+    "readback": 1,
+    "service_uuid": "0000a023-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": false,
+    "attested_vibrated": false,
+    "char_uuid": "0000a024-0000-1000-8000-00805f9b34fb",
+    "encoding": "C",
+    "evidence": "encoding did not actuate; stop determination moot",
+    "level": 1,
+    "level_replies": [
+     "756e6b6f776e2c"
+    ],
+    "phase": "min",
+    "readback": 1,
+    "service_uuid": "0000a023-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": false,
+    "attested_vibrated": false,
+    "char_uuid": "0000a022-0000-1000-8000-00805f9b34fb",
+    "encoding": "A:Vibrate",
+    "evidence": "encoding did not actuate; stop determination moot",
+    "level": 1,
+    "level_replies": [],
+    "phase": "min",
+    "readback": 0,
+    "service_uuid": "0000a021-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": false,
+    "attested_vibrated": false,
+    "char_uuid": "0000a022-0000-1000-8000-00805f9b34fb",
+    "encoding": "A:Rotate",
+    "evidence": "encoding did not actuate; stop determination moot",
+    "level": 1,
+    "level_replies": [],
+    "phase": "min",
+    "readback": 0,
+    "service_uuid": "0000a021-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": false,
+    "attested_vibrated": true,
+    "char_uuid": "0000a022-0000-1000-8000-00805f9b34fb",
+    "encoding": "C",
+    "evidence": "stop attested not-stopped at enrolment",
+    "level": 1,
+    "level_replies": [],
+    "phase": "min",
+    "readback": 1,
+    "service_uuid": "0000a021-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": false,
+    "attested_vibrated": false,
+    "char_uuid": "0000a042-0000-1000-8000-00805f9b34fb",
+    "encoding": "A:Vibrate",
+    "evidence": "encoding did not actuate; stop determination moot",
+    "level": 1,
+    "level_replies": [],
+    "phase": "min",
+    "readback": null,
+    "service_uuid": "0000a041-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": false,
+    "attested_vibrated": false,
+    "char_uuid": "0000a042-0000-1000-8000-00805f9b34fb",
+    "encoding": "A:Rotate",
+    "evidence": "encoding did not actuate; stop determination moot",
+    "level": 1,
+    "level_replies": [],
+    "phase": "min",
+    "readback": null,
+    "service_uuid": "0000a041-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": true,
+    "attested_vibrated": false,
+    "char_uuid": "0000a042-0000-1000-8000-00805f9b34fb",
+    "encoding": "C",
+    "evidence": "encoding did not actuate; stop determination moot",
+    "level": 1,
+    "level_replies": [],
+    "phase": "min",
+    "readback": null,
+    "service_uuid": "0000a041-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": false,
+    "channel": "rotate",
+    "char_uuid": "0000a024-0000-1000-8000-00805f9b34fb",
+    "encoding": "A:Rotate",
+    "evidence": "combined stop attested not-stopped for this channel",
+    "level": 1,
+    "phase": "combined_stop",
+    "readback": 1,
+    "service_uuid": "0000a023-0000-1000-8000-00805f9b34fb",
+    "stop_char_uuid": "0000a042-0000-1000-8000-00805f9b34fb",
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": true,
+    "channel": "vibrate",
+    "char_uuid": "0000a022-0000-1000-8000-00805f9b34fb",
+    "encoding": "C",
+    "evidence": "attestation + state read-back; combined stop exercised per channel",
+    "level": 1,
+    "phase": "combined_stop",
+    "readback": 0,
+    "service_uuid": "0000a021-0000-1000-8000-00805f9b34fb",
+    "stop_char_uuid": "0000a042-0000-1000-8000-00805f9b34fb",
+    "stop_verified": true
+   }
+  ],
+  "wizard": "enrolment-wizard/1"
+ },
+ "format": "ble-device-profile/1",
+ "freeze_sha256": "ef9a0c9e83a8101caed98c09a0247045dadd51f146f5dfe868f86df943e98e5a",
+ "identity": {
+  "anchor": "C0:00:00:00:00:44",
+  "anchor_kind": "static-address"
+ },
+ "profile_id": "achesimcombinedstop-67606e2a"
+}

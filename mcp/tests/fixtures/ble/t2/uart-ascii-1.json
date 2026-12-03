@@ -1,0 +1,29 @@
+{
+ "channels": [
+  {
+   "capability": "Vibrate",
+   "char_uuid": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+   "device_max": 20,
+   "family": "A",
+   "hold_behaviour": "persists",
+   "max_pulse_ms": 1000,
+   "name": "vibrate",
+   "notify_uuid": "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
+   "service_uuid": "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+   "stop": {
+    "evidence": "attestation + OK; reply (T1 simulator fixture profile)",
+    "verified": true
+   },
+   "unified_max": 20,
+   "verb": "Vibrate"
+  }
+ ],
+ "device_name": "AcheSimUART",
+ "format": "ble-device-profile/1",
+ "freeze_sha256": "4269193a3463eb48df593b982679d02a4f08a82607f7769a774ebe890ca4479f",
+ "identity": {
+  "anchor": "C0:00:00:00:00:01",
+  "anchor_kind": "static-address"
+ },
+ "profile_id": "uart-ascii-1"
+}

@@ -23,16 +23,26 @@
 //! only ever act through `tools/call`.
 //!
 //! One named exception (generic-BLE tranche T5, 2026-12-03):
-//! [`provider_ble`] is public. It is a pure document core — parsing,
-//! freeze verification, and channel encodings over frozen
-//! `ble-device-profile/1` documents; it holds no session, gate, or
-//! state and can cause no output — exposed so the `ache-boudoir-bind`
-//! consumer shares the one verification core instead of growing a
-//! second. Everything that can act remains behind `tools/call`.
+//! [`provider_ble`] is public. It began as a pure document core —
+//! parsing, freeze verification, and channel encodings over frozen
+//! `ble-device-profile/1` documents — exposed so the
+//! `ache-boudoir-bind` consumer shares the one verification core
+//! instead of growing a second. The Rust landing tranche
+//! (2026-12-03) extended the public BLE surface for the
+//! programme's own operator tooling: `ble_enrol` (the enrolment
+//! wizard and gate), `ble_transport` (the transport seam),
+//! `ble_sim` (the simulator fleet), and `ble_pyjson` (the freeze
+//! writers), and the runtime provider joined [`provider_ble`].
+//! The serving surface is unchanged: everything that can act on
+//! a session still goes through `tools/call` and the one gate.
 
 #![forbid(unsafe_code)]
 
 mod automation;
+pub mod ble_enrol;
+pub mod ble_pyjson;
+pub mod ble_sim;
+pub mod ble_transport;
 mod config;
 mod decide;
 mod error;
@@ -42,10 +52,12 @@ mod game;
 mod guard;
 mod pattern;
 mod provider;
-// The ble-device-profile/1 loader (generic-BLE programme T4),
+// The ble-device-profile/1 module (generic-BLE programme T4),
 // public since T5: the ache-boudoir-bind consumer builds its
-// verify-then-bind on this verification core. The config section
-// and provider-set wiring remain the named remainder.
+// verify-then-bind on this verification core. The Rust landing
+// tranche (2026-12-03) landed the config section and
+// provider-set wiring the T4 record named as the remainder;
+// the runtime provider lives in this module too.
 pub mod provider_ble;
 mod provider_buttplug;
 mod provider_server_api;
@@ -106,7 +118,7 @@ fn serve_session(
     stdout: guard::SharedStdout,
 ) -> u8 {
     eprintln!(
-        "ache {}: lovense transport {}, buttplug {}, server api {}, xtoys {}, unified output core (decide()-gated)",
+        "ache {}: lovense transport {}, buttplug {}, server api {}, xtoys {}, ble {}, unified output core (decide()-gated)",
         server::SERVER_VERSION,
         config.transport.as_str(),
         if config.buttplug_enabled {
@@ -124,6 +136,11 @@ fn serve_session(
         } else {
             "disabled"
         },
+        if config.ble.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
     );
     let transport = transport::from_config(&config);
     let buttplug = buttplug_provider(&config);
@@ -132,14 +149,26 @@ fn serve_session(
     let game = config.game.clone();
     let config_for_tcode = config.clone();
     let xtoys = xtoys_provider(&config);
-    let server = Arc::new(
-        Server::new(config, transport)
-            .with_buttplug(buttplug)
-            .with_server_api(server_api)
-            .with_pairing(pairing)
-            .with_tcode(tcode_provider(&config_for_tcode))
-            .with_xtoys(xtoys),
-    );
+    // The generic-BLE provider: a binding that does not resolve
+    // against its frozen profiles refuses to serve rather than run
+    // half-configured (the rumble precedent).
+    let ble = match ble_provider(&config) {
+        Ok(ble) => ble,
+        Err(error) => {
+            eprintln!("ache: ble provider refused to start: {error}");
+            return EXIT_CONFIG_INVALID;
+        }
+    };
+    let mut server = Server::new(config, transport)
+        .with_buttplug(buttplug)
+        .with_server_api(server_api)
+        .with_pairing(pairing)
+        .with_tcode(tcode_provider(&config_for_tcode))
+        .with_xtoys(xtoys);
+    if let Some(ble) = ble {
+        server = server.with_ble(ble);
+    }
+    let server = Arc::new(server);
     // The ache.rumble/v1 live input: only when the operator turned it
     // on AND named a socket. Off is the default; a socket that cannot
     // be bound refuses to serve rather than run half-configured.
@@ -501,4 +530,29 @@ fn xtoys_provider(config: &Config) -> Box<dyn DeviceProvider> {
             false,
         )),
     }
+}
+
+/// The generic-BLE provider, when the operator enabled it:
+/// `Ok(None)` keeps the server's inert default (its probe reports
+/// the disabled-by-configuration state); `Ok(Some)` is the live
+/// provider over the transport the build offers — the loopback
+/// simulator's empty radio under Mock (it scans nothing: an
+/// honest mock), the not-compiled-in backend under Real (every
+/// operation refuses by name until the T6 hardware tranche lands
+/// a real BLE backend; HELD-UNTESTED). A binding that does not
+/// resolve against its frozen profiles is `Err` — the caller
+/// refuses to serve.
+fn ble_provider(config: &Config) -> std::result::Result<Option<Box<dyn DeviceProvider>>, String> {
+    if !config.ble.enabled {
+        return Ok(None);
+    }
+    let transport: std::sync::Arc<dyn crate::ble_transport::BleTransport> = match config.transport {
+        TransportKind::Mock => std::sync::Arc::new(crate::ble_sim::LoopbackTransport::new(
+            std::sync::Arc::new(std::sync::Mutex::new(crate::ble_sim::Radio::new())),
+        )),
+        TransportKind::Real => std::sync::Arc::new(crate::ble_transport::UnavailableTransport),
+    };
+    let provider = crate::provider_ble::BleProvider::from_config(config, transport)
+        .map_err(|error| error.message)?;
+    Ok(Some(Box::new(provider)))
 }

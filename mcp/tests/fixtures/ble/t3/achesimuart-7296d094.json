@@ -1,0 +1,82 @@
+{
+ "channels": [
+  {
+   "capability": "Vibrate",
+   "char_uuid": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+   "device_max": 20,
+   "family": "A",
+   "hold_behaviour": "persists",
+   "max_pulse_ms": 1000,
+   "name": "vibrate",
+   "notify_uuid": "6e400003-b5a3-f393-e0a9-e50e24dcca9e",
+   "range_note": "full",
+   "service_uuid": "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+   "stop": {
+    "evidence": "attestation + reply (OK;)",
+    "verified": true
+   },
+   "unified_max": 20,
+   "verb": "Vibrate"
+  }
+ ],
+ "device_name": "AcheSimUART",
+ "enrolment": {
+  "attestations": 4,
+  "excluded": [],
+  "outcome": "enrolled",
+  "ranking": [
+   {
+    "char_uuid": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+    "order": 0,
+    "service_uuid": "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+    "tier": 0
+   }
+  ],
+  "steps": [
+   {
+    "attested_stopped": true,
+    "attested_vibrated": true,
+    "char_uuid": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+    "encoding": "A:Vibrate",
+    "evidence": "attestation + reply (OK;)",
+    "level": 1,
+    "level_replies": [
+     "4f4b3b"
+    ],
+    "phase": "min",
+    "readback": null,
+    "service_uuid": "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+    "stop_replies": [
+     "4f4b3b"
+    ],
+    "stop_verified": true
+   },
+   {
+    "attested_stopped": true,
+    "attested_vibrated": true,
+    "char_uuid": "6e400002-b5a3-f393-e0a9-e50e24dcca9e",
+    "encoding": "A:Vibrate",
+    "evidence": "attestation + reply (OK;)",
+    "level": 20,
+    "level_replies": [
+     "4f4b3b"
+    ],
+    "phase": "top",
+    "readback": null,
+    "service_uuid": "6e400001-b5a3-f393-e0a9-e50e24dcca9e",
+    "stop_replies": [
+     "4f4b3b"
+    ],
+    "stop_verified": true
+   }
+  ],
+  "wizard": "enrolment-wizard/1"
+ },
+ "format": "ble-device-profile/1",
+ "freeze_sha256": "b241b5716909c351c04232a3490438aeacb87946708e24c48facdc19c68a1c16",
+ "identity": {
+  "anchor": "C0:00:00:00:00:15",
+  "anchor_kind": "static-address"
+ },
+ "profile_id": "achesimuart-7296d094"
+}

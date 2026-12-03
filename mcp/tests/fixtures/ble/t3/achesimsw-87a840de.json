@@ -1,0 +1,102 @@
+{
+ "channels": [
+  {
+   "capability": "Vibrate",
+   "char_uuid": "0000a002-0000-1000-8000-00805f9b34fb",
+   "device_max": 255,
+   "family": "C",
+   "hold_behaviour": "persists",
+   "max_pulse_ms": 1000,
+   "name": "vibrate",
+   "notify_uuid": null,
+   "range_note": "full",
+   "service_uuid": "0000a001-0000-1000-8000-00805f9b34fb",
+   "stop": {
+    "evidence": "attestation + state read-back",
+    "verified": true
+   },
+   "unified_max": 20,
+   "verb": null
+  }
+ ],
+ "device_name": "AcheSimSW",
+ "enrolment": {
+  "attestations": 8,
+  "excluded": [],
+  "outcome": "enrolled",
+  "ranking": [
+   {
+    "char_uuid": "0000a002-0000-1000-8000-00805f9b34fb",
+    "order": 0,
+    "service_uuid": "0000a001-0000-1000-8000-00805f9b34fb",
+    "tier": 3
+   }
+  ],
+  "steps": [
+   {
+    "attested_stopped": false,
+    "attested_vibrated": false,
+    "char_uuid": "0000a002-0000-1000-8000-00805f9b34fb",
+    "encoding": "A:Vibrate",
+    "evidence": "encoding did not actuate; stop determination moot",
+    "level": 1,
+    "level_replies": [],
+    "phase": "min",
+    "readback": 0,
+    "service_uuid": "0000a001-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": false,
+    "attested_vibrated": false,
+    "char_uuid": "0000a002-0000-1000-8000-00805f9b34fb",
+    "encoding": "A:Rotate",
+    "evidence": "encoding did not actuate; stop determination moot",
+    "level": 1,
+    "level_replies": [],
+    "phase": "min",
+    "readback": 0,
+    "service_uuid": "0000a001-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": false
+   },
+   {
+    "attested_stopped": true,
+    "attested_vibrated": true,
+    "char_uuid": "0000a002-0000-1000-8000-00805f9b34fb",
+    "encoding": "C",
+    "evidence": "attestation + state read-back",
+    "level": 1,
+    "level_replies": [],
+    "phase": "min",
+    "readback": 0,
+    "service_uuid": "0000a001-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": true
+   },
+   {
+    "attested_stopped": true,
+    "attested_vibrated": true,
+    "char_uuid": "0000a002-0000-1000-8000-00805f9b34fb",
+    "encoding": "C",
+    "evidence": "attestation + state read-back",
+    "level": 255,
+    "level_replies": [],
+    "phase": "top",
+    "readback": 0,
+    "service_uuid": "0000a001-0000-1000-8000-00805f9b34fb",
+    "stop_replies": [],
+    "stop_verified": true
+   }
+  ],
+  "wizard": "enrolment-wizard/1"
+ },
+ "format": "ble-device-profile/1",
+ "freeze_sha256": "001eb737c31a54be7015756886969aecd92bc54aa582edd646d3ff26e0b439d3",
+ "identity": {
+  "anchor": "C0:00:00:00:00:12",
+  "anchor_kind": "static-address"
+ },
+ "profile_id": "achesimsw-87a840de"
+}
