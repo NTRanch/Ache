@@ -177,32 +177,43 @@ A scripted end-to-end smoke over the mock transport ships in
 <details>
 <summary><strong>Roadmap</strong></summary>
 
-- **Now — v1.0.0 (live on crates.io).** The unified gated server:
-  Lovense Standard API (local Game Mode route) + embedded Buttplug
-  behind one tool surface, every output through the pure `decide()`
-  gate. 10 tools.
-- **In release prep — v1.1.0.** *Symphony*, the multi-toy score
-  layer: per-device parts planned through the same gate, concurrent
-  dispatch, one ensemble latching stop. The MCP Registry
-  listing under `io.github.NTRanch/ache` is live (Registry
-  version 1.2.0, published 2026-11-18).
-- **In development.** An optional Server API provider for true
-  internet remote play — off by default, behind the same gate,
-  developer token held in the user's password store, QR pairing as
-  an explicit user act. Local custody stays the default.
+- **Now — v1.6.1.** The unified gated server at 1.6.x: five
+  providers (Lovense local Game Mode, embedded Buttplug, opt-in
+  Server API, opt-in XToys webhook, TCode) behind one tool
+  surface of **16 tools**, every output through the pure
+  `decide()` gate. The MCP Registry listing under
+  `io.github.NTRanch/ache` is live. 1.6.1 is a documentation
+  stamp: this roadmap and the `mcp/README.md` tool reference
+  regenerated to the shipped surface.
+- **Shipped — *Symphony*.** The multi-toy score layer planned
+  as v1.1.0 shipped as the `ache_score_start` tool: per-device
+  parts planned atomically through the same gate, concurrent
+  dispatch, one ensemble latching stop.
+- **Shipped — the program engine (1.4.0).** `ache_program_load`
+  / `ache_program_run` / `ache_program_stop` /
+  `ache_program_event`: frozen pattern, funscript, pack, depth,
+  automation and session specs, every emitted command re-gated
+  at emission time.
+- **Shipped — Server API provider.** Optional internet remote
+  play — off by default, behind the same gate, developer token
+  held in the user's password store, QR pairing as an explicit
+  user act. Local custody stays the default.
+- **Shipped — game support with devices.** Games integrate
+  ache directly: the `ache.game/v1` game-event surface
+  (registered sources only; `pulse` / `set` / `position` /
+  fail-closed `threshold_stop` kinds; character haptic
+  profiles) and the `ache.rumble/v1` input direction, so
+  in-game events drive devices through the same gated tool
+  surface. The design references in [EXAMPLES.md](EXAMPLES.md)
+  were the research base (connection UX, capability reads,
+  mapped output envelopes).
+- **Shipped — sub-second pulses (1.6.0).** The gate's duration
+  unit is milliseconds (1..=3_600_000 ms — the same 3600 s
+  ceiling, a 1 ms floor); `ache.game/v1` pulses may carry a
+  shaped `duration_ms`, refused by name outside the bounds.
 - **In production.** A live interactive demo: an animated performer
   whose reactions are driven in real time through ache, with
   genuine live device switching between toys on screen.
-- **Planned — game support with devices.** Games integrating
-  ache directly, so in-game events drive devices through the
-  same gated tool surface. The work starts from a game-side
-  bridge or consumer of ache's tools; the design references
-  in [EXAMPLES.md](EXAMPLES.md) are the research base
-  (connection UX, capability reads, mapped output envelopes).
-- **Design stage — game and media sync.** Extending the
-  media-sync research toward game sync: what an
-  event-to-device mapping layer owes the gate (ceilings,
-  latching stop, watchdog) before any title builds on it.
 - **Design stage.** Muse Gadgets: a physical stop button and an
   e-ink status surface for the gate's state (armed, ceiling,
   watchdog) — hardware witnesses to the contract, not decorations.

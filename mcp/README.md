@@ -111,6 +111,11 @@ is refused with -32022; newline-delimited JSON-RPC on stdio):
 | `lovense_preset` | A built-in Remote app preset (`pulse`, `wave`, `fireworks`, `earthquake`); other names are refused. Presets exist on the Lovense routes (local and Server API): a `device` naming a Buttplug device is refused `capability_unsupported`. |
 | `lovense_stop` | Panic zero across every provider: synchronous, idempotent, latching, always available. |
 | `ache_pairing` | The Server API provider's pairing surface. `action: "status"` reports pairing state — whether the developer token and the paired user id are present in the password store (presence only, never a value). `action: "request_qr"` asks Lovense for a QR code for the Owner to scan in Lovense Remote: an explicit act that pairs nothing by itself and can cause no device output. Pairing completes in the app; the resulting user id is placed in the password store as the final step. A disabled provider refuses with `provider_unavailable`. |
+| `ache_score_start` | *Symphony*: atomically plan every part of a multi-device score through the gate, then start concurrent per-device streams. Any refused part refuses the whole score. Stop with `lovense_stop`; heartbeat required. |
+| `ache_program_load` | Load one frozen spec into the program library: validated whole, hashed, never executed. Kinds: `pattern` (ache.pattern/v1), `funscript`, `pack` (ache.pack/v1), `depth` (ache.depth/v1), `automation` (ache.automation/v1), `session` (ache.session/v1). Causes no output; safe while disarmed. |
+| `ache_program_run` | Run one loaded program (a session, a pattern on one device, or a pack on one TCode device). Requires the armed state; every proposed command passes `decide()` at emission time. One program at a time; heartbeat required. |
+| `ache_program_stop` | Stop the running program with the synchronous stop: every output on every provider zeroed (TCode devices get DSTOP), the master latched off, then the run artefact. Always available. |
+| `ache_program_event` | Send one named event to the running program: a control (`press`/`release`/`toggle`, or `slider` with a value clamped to the variable's range), a pre-registered external input, or a device presence report. Intensities never arrive from outside. |
 
 Errors are typed (`{"error": {"code", "class", "message"}}`). The
 unification added three codes: `provider_unavailable` (a provider
@@ -121,13 +126,16 @@ password-store entry could not be loaded: locked store, missing
 entry, or a failed read).
 
 
-## Tool reference (complete, from the live `tools/list` at 1.0.0)
+## Tool reference (complete, regenerated at 1.6.1)
 
 Every tool's description, input schema properties, and
-annotations, transcribed from the server's own
-`tools/list` response at 1.0.0 (the same payload
-measured in `EFLO.md`). Required properties are marked
-with `*`; all other properties are optional.
+annotations, transcribed from the server's own tool
+definitions (`src/server.rs`, the single source behind the
+`tools/list` response) at 1.6.1 — all 16 tools in
+`TOOL_NAMES`, including the program-engine tools and
+`ache_score_start` added since the 1.0.0 transcription.
+Required properties are marked with `*`; all other
+properties are optional.
 
 ### `lovense_status`
 
@@ -224,6 +232,59 @@ Inputs:
 - `device*` (string): Unified device id, e.g. "buttplug:0" or "lovense:<toy id>".
 
 Annotations: readOnlyHint=true, destructiveHint=false, idempotentHint=true.
+
+### `ache_score_start`
+
+Atomically plan every part, then start concurrent per-device streams. Any refused part refuses the whole score. Stop with lovense_stop; heartbeat required. Stop active output before starting.
+
+Inputs:
+- `parts*` (array): 1..=32 parts, each `{device*, segments*}`; a segment is `{action*, level*, duration*}` with duration 1..=3600 s.
+
+Annotations: readOnlyHint=false, destructiveHint=false, idempotentHint=false.
+
+### `ache_program_load`
+
+Load one frozen spec into the program library: validated whole, hashed, never executed. kind: pattern (ache.pattern/v1: Square/Linear/Sine blocks or a bounded scripted expression), funscript (a .funscript document, with `id` and `function`), pack (ache.pack/v1: the KoiSync six-axis funscript pack), depth (ache.depth/v1: a depth curve and calibration, compiled to an L0 pattern), automation (ache.automation/v1: closed triggers/actions, bounded jobs and queues, typed clamped variables, a mandatory stop button), or session (ache.session/v1: device/function/source bindings, checked against the devices present now). Any rule violation refuses the whole spec. Causes no output; safe while disarmed.
+
+Inputs:
+- `kind*` (string): One of `pattern`, `funscript`, `pack`, `depth`, `automation`, `session`.
+- `spec*` (object): The spec document.
+- `id` (string): funscript only: the pattern id to create.
+- `function` (string): funscript only: the function the pattern drives.
+
+Annotations: readOnlyHint=false, destructiveHint=false, idempotentHint=true.
+
+### `ache_program_run`
+
+Run one program: a loaded `session`, or a loaded `pattern` on one `device` (+ `function` for a Generic pattern), or a loaded `pack` on one TCode `device`. Requires the armed state. Every command the program proposes passes the decide() gate at emission time (ceiling refusal, per-axis windows and slew); feature lanes evaluate every 250 ms, TCode axes stream at 50 Hz. Heartbeat required: tool-call silence past the watchdog window zeroes everything. One program at a time; stop active output first. Stop with ache_program_stop or lovense_stop.
+
+Inputs:
+- `session` (string): The loaded session to run.
+- `pattern` (string): The loaded pattern to run.
+- `pack` (string): The loaded pack to run.
+- `device` (string): Unified device id, e.g. "buttplug:0" or "tcode:0".
+- `function` (string): The function a Generic pattern drives.
+
+Annotations: readOnlyHint=false, destructiveHint=false, idempotentHint=false.
+
+### `ache_program_stop`
+
+Stop the running program with ache's synchronous stop: every output on every provider zeroed (TCode devices get DSTOP), the master latched off, then the run artefact (commands, clamps, stop reason, stream hash). Always available.
+
+Inputs: none.
+
+Annotations: readOnlyHint=false, destructiveHint=false, idempotentHint=true.
+
+### `ache_program_event`
+
+Send one named event to the running program: a control (kind press/release/toggle, or slider with `value`, clamped to the variable's range) or an external input (kind external) the session pre-registered, or a device presence report (toy_connected / toy_disconnected, by kind name) — a name and no value; intensities never arrive from outside. A session stop input or the automation's stop button is ache's synchronous stop, applied at once. Other events are delivered at the next 250 ms tick.
+
+Inputs:
+- `kind*` (string): One of `press`, `release`, `toggle`, `slider`, `external`, `toy_connected`, `toy_disconnected`.
+- `name*` (string): The control or input name.
+- `value` (number): slider only.
+
+Annotations: readOnlyHint=false, destructiveHint=false, idempotentHint=false.
 
 ### Error codes (complete)
 
@@ -360,6 +421,40 @@ carries its `seconds` bound — the script auto-zeroes at expiry,
 ache schedules its own stop at the same bound, and while output is
 active ache heartbeats inside the watchdog window so a dead ache,
 relay, or tab each end output at the script's dead-man switch.
+
+## Game input: `ache.game/v1`
+
+Games feed ache through the `ache.game/v1` surface
+(`src/game.rs`), shaped like `ache.rumble/v1`: sources
+register in config only (`[game]` — `enabled`, `tick_ms`,
+`socket`, `[[game.source]]` with per-source `gain_percent`
+and `ceiling_percent`, `[[game.map]]` bindings), and a game
+source ache did not register cannot speak at all. The
+surface is master-off by default (`enabled = false`), and
+nothing reaches a device unless the master toggle is
+explicitly armed; every emitted output passes `decide()`.
+
+Event kinds: `pulse` (a named discrete event bound to a
+device function with its own maximum), `set` (a named
+channel holds a level), `position` (a named channel carries
+a 0..1 position, mapped inside a bounded travel window),
+and `threshold_stop` (the mapped outputs are forced to zero
+unless a fresh reading below the set point stands — the
+interlock is fail-closed: no reading, a stale reading, or a
+refused reading asserts nothing). Held values decay after
+500 ms of silence by ache's own receive clock; emission
+happens only at the session tick. Refusals are named and a
+refused event changes no state; an event above its source's
+registered ceiling is refused (`over_ceiling`), never
+clamped.
+
+Sub-second pulses (1.6.0): the gate's duration unit is now
+milliseconds (1..=3_600_000 ms — the same 3600 s ceiling, a
+1 ms floor), and a `pulse` event may carry its own shaped
+`duration_ms` in that range; outside it the event is
+refused by name (`duration_out_of_range`), and on any other
+kind it is refused as `malformed_event`. Tool arguments and
+score totals stay whole seconds and convert at the surface.
 
 ## Build and test
 
