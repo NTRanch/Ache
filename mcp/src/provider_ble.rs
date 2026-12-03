@@ -43,6 +43,12 @@
 //! record): the `[[ble.device]]` config section, provider-set
 //! wiring in the server, enrolment tooling on the operator
 //! surface, and a live BLE backend.
+//!
+//! Since T5 this module is the crate's one public surface:
+//! the `ache-boudoir-bind` consumer verifies an enrolled
+//! boudoir device-profile by completing the frozen document
+//! with the operator's concrete anchor and running it
+//! through this loader — verify-then-bind, on this core.
 
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};

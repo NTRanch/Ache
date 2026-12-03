@@ -21,6 +21,14 @@
 //! speaks the same JSON-RPC lines over channels). No provider, gate
 //! or state type is reachable from outside the crate, so a caller can
 //! only ever act through `tools/call`.
+//!
+//! One named exception (generic-BLE tranche T5, 2026-12-03):
+//! [`provider_ble`] is public. It is a pure document core — parsing,
+//! freeze verification, and channel encodings over frozen
+//! `ble-device-profile/1` documents; it holds no session, gate, or
+//! state and can cause no output — exposed so the `ache-boudoir-bind`
+//! consumer shares the one verification core instead of growing a
+//! second. Everything that can act remains behind `tools/call`.
 
 #![forbid(unsafe_code)]
 
@@ -34,12 +42,11 @@ mod game;
 mod guard;
 mod pattern;
 mod provider;
-// Landed ahead of its wiring (generic-BLE programme T4): the
-// loader is exercised by its known-answer tests; the config
-// section and provider-set wiring are the named remainder.
-// Remove this allow when the wiring lands.
-#[allow(dead_code)]
-mod provider_ble;
+// The ble-device-profile/1 loader (generic-BLE programme T4),
+// public since T5: the ache-boudoir-bind consumer builds its
+// verify-then-bind on this verification core. The config section
+// and provider-set wiring remain the named remainder.
+pub mod provider_ble;
 mod provider_buttplug;
 mod provider_server_api;
 mod provider_tcode;

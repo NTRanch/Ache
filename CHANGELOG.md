@@ -5,6 +5,27 @@ crate version in `mcp/Cargo.toml`.
 
 ## Unreleased
 
+- Generic-BLE device profiles, bind consumer (generic-BLE
+  provider programme tranche T5, 2026-12-03): `provider_ble`
+  becomes the crate's one public module — a pure document
+  core (parsing, freeze verification, channel encodings; no
+  session, gate, or state) — and a new client tool,
+  `ache-boudoir-bind`, builds verify-then-bind on it: it
+  fetches an enrolled `ble-device-profile/1` device-profile
+  from a boudoir catalogue (freeze-verified read, the served
+  freeze checked against the caller's pin), completes the
+  frozen wizard document with the operator's concrete
+  anchor — the binding, which lives on ache's side and
+  never in boudoir — and verifies the completed bytes
+  through the loader: the recorded profile freeze must
+  recompute (only the anchor the profile was frozen against
+  reconstructs it), the channel law must hold, and the
+  profile must be enrolable. On success it prints the
+  binding record a `[[ble.device]]` entry carries.
+  Deliberately not in this landing: the `[[ble.device]]`
+  config section itself and provider-set wiring (the T4
+  named remainder), and any live BLE backend. No existing
+  behaviour changes.
 - Generic-BLE device profiles, loader half (generic-BLE
   provider programme tranche T4, 2026-12-03): a new private
   module `provider_ble` lands the `ble-device-profile/1`
