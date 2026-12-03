@@ -5,6 +5,24 @@ crate version in `mcp/Cargo.toml`.
 
 ## Unreleased
 
+- Generic-BLE device profiles, loader half (generic-BLE
+  provider programme tranche T4, 2026-12-03): a new private
+  module `provider_ble` lands the `ble-device-profile/1`
+  loader law in Rust — the freeze check (SHA-256 over the
+  canonical form, refused by name on mismatch), the channel
+  law (gate-vocabulary capabilities, unified-max ranges, the
+  enrolable encoding families A/C/E, Family E pinned to the
+  Bluetooth alert-level range 0..=2), and the pure channel
+  encodings the gate will construct wire bytes from. A
+  channel is offered only with a stop verified at enrolment;
+  a profile with no verified channel refuses enrolment as
+  `enrolment_refused_no_verified_stop`. Known-answer tests
+  run over profiles frozen by the programme's enrolment
+  wizard (`mcp/ble-fixtures/`). Deliberately not in this
+  landing: the `[[ble.device]]` config section, provider-set
+  wiring, enrolment tooling, and any live BLE backend — the
+  module is not yet reachable from the serving surface, and
+  no existing behaviour changes.
 - XToys webhook provider (ache growth programme DESIGN §5.2; Owner
   commissions 2026-11-30: the XToys route, Q2 webhook-id custody in
   the password store, Q6 the reference script published in this

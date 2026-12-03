@@ -34,6 +34,12 @@ mod game;
 mod guard;
 mod pattern;
 mod provider;
+// Landed ahead of its wiring (generic-BLE programme T4): the
+// loader is exercised by its known-answer tests; the config
+// section and provider-set wiring are the named remainder.
+// Remove this allow when the wiring lands.
+#[allow(dead_code)]
+mod provider_ble;
 mod provider_buttplug;
 mod provider_server_api;
 mod provider_tcode;
