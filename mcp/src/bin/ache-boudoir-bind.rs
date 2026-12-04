@@ -54,6 +54,21 @@
 //!   the server at the other end is not the expected
 //!   modern-era estate server, or the session broke.
 //!
+//! Tranche T6 extends the consumer to the format's
+//! revision (`ble-device-profile/2`): the payload check
+//! accepts either revision (the entry and the document
+//! must name the same one), completion and verification
+//! are unchanged — the loader is the
+//! `ble-device-profile/1` loader under both — and the
+//! binding record reports the revision's shapes as
+//! what they are: a channel's stop `via` kind is
+//! reported per channel, and a derived channel is
+//! reported carried and unmapped (`offered: false`,
+//! `derived: true`), never laundered into an
+//! executable channel — the runtime refuses it at
+//! execution by name
+//! (`derived_channel_runtime_unmodelled`).
+//!
 //! Usage:
 //!
 //! ```text
@@ -418,12 +433,27 @@ fn verify_payload(payload: &Value, want_id: &str, want_freeze: &str) -> Result<D
                 "the served payload carries no document".to_string(),
             )
         })?;
-    if document.get("format").and_then(Value::as_str) != Some("ble-device-profile/1")
-        || payload.get("format").and_then(Value::as_str) != Some("ble-device-profile/1")
+    // Either revision of the format binds: the entry
+    // and the document it serves must name the same
+    // one. The embedded wizard document — the bytes
+    // the loader verifies — names
+    // `ble-device-profile/1` under both revisions.
+    let served_format = payload
+        .get("format")
+        .and_then(Value::as_str)
+        .unwrap_or_default();
+    if !matches!(
+        served_format,
+        "ble-device-profile/1" | "ble-device-profile/2"
+    ) || document.get("format").and_then(Value::as_str) != Some(served_format)
     {
         return Err(Refusal::bridge(
             "BRIDGE-FORMAT",
-            "the entry is not a ble-device-profile/1 document".to_string(),
+            format!(
+                "the entry is format `{served_format}`; this consumer binds \
+                 ble-device-profile documents (revisions /1 and /2), with the \
+                 entry and the document naming the same revision"
+            ),
         ));
     }
     let kind = document
@@ -590,7 +620,14 @@ fn build_report(id: &str, entry_freeze: &str, profile: &BleProfile) -> Value {
             json!({
                 "name": ch.name,
                 "capability": ch.capability,
-                "offered": ch.offered(),
+                // A derived channel is carried unmapped,
+                // never offered — the provider's
+                // discovery rule restated in the report,
+                // so the binding record cannot launder
+                // it into an executable channel.
+                "offered": ch.offered() && ch.derived.is_none(),
+                "derived": ch.derived.is_some(),
+                "stop_via": ch.stop_via.as_ref().map(|via| via.kind.clone()),
             })
         })
         .collect();
@@ -752,8 +789,35 @@ mod tests {
     const TWIN_WIZARD: &str = include_str!("../../ble-fixtures/twin-session.json");
     const NO_STOP_WIZARD: &str = include_str!("../../ble-fixtures/no-stop.json");
 
+    /// A1 wizard fixtures (the T6 enrolment set): the
+    /// combined-stop class and the derived-channel
+    /// class, frozen by the same wizard.
+    const COMBINED_WIZARD: &str =
+        include_str!("../../tests/fixtures/ble/a1/achesimcombinedstop-59640403.json");
+    const DERIVED_WIZARD: &str =
+        include_str!("../../tests/fixtures/ble/a1/achesimmulti-eced48fe.json");
+
     fn payload_from_wizard(wizard_json: &str) -> (Value, String) {
+        payload_from_wizard_rev(wizard_json, 1)
+    }
+
+    /// The same split under the format's revision
+    /// (tranche T6): the envelope and the base
+    /// reference name `ble-device-profile/2` and its
+    /// structure; the embedded wizard document is
+    /// unchanged.
+    fn payload_from_wizard_rev(wizard_json: &str, rev: u8) -> (Value, String) {
         let wizard: Value = serde_json::from_str(wizard_json).expect("fixture parses");
+        let format = if rev == 2 {
+            "ble-device-profile/2"
+        } else {
+            "ble-device-profile/1"
+        };
+        let structure_id = if rev == 2 {
+            "device-profile-structure-2"
+        } else {
+            "device-profile-structure"
+        };
         let freeze = wizard["freeze_sha256"]
             .as_str()
             .expect("fixture is frozen")
@@ -772,16 +836,16 @@ mod tests {
         let payload = json!({
             "id": wizard["profile_id"],
             "family": "haptics",
-            "format": "ble-device-profile/1",
+            "format": format,
             "sha256": "0".repeat(64),
             "content_label": "nsfw",
             "provenance": {"source_workflow": "t", "record": "r", "date": "2026-12-03"},
             "document": {
-                "format": "ble-device-profile/1",
+                "format": format,
                 "id": wizard["profile_id"],
                 "version": 1,
                 "provenance": {"source_workflow": "t", "record": "r", "date": "2026-12-03"},
-                "base_template": {"format": "ble-device-profile/1", "id": "device-profile-structure", "sha256": "0".repeat(64)},
+                "base_template": {"format": format, "id": structure_id, "sha256": "0".repeat(64)},
                 "kind": "device-profile",
                 "device_name": wizard["device_name"],
                 "profile": profile,
@@ -917,6 +981,90 @@ mod tests {
         let refusal = tool_payload(&result).expect_err("a domain refusal must surface");
         assert_eq!(refusal.code, "BDR-FREEZE");
         assert_eq!(refusal.message, "freeze mismatch");
+    }
+
+    #[test]
+    fn bind_accepts_a_combined_stop_profile_under_the_revision() {
+        // The combined-stop class binds end to end
+        // under the revision envelope: completion
+        // reconstructs the frozen bytes with the true
+        // anchor, and the report names each channel's
+        // combined stop as a combined stop.
+        let (payload, anchor) = payload_from_wizard_rev(COMBINED_WIZARD, 2);
+        assert_eq!(anchor, "C0:00:00:00:00:43");
+        let id = payload["id"].as_str().expect("id").to_string();
+        let doc = verify_payload(&payload, &id, &"0".repeat(64)).expect("payload verifies");
+        let profile = complete_and_verify(&doc, &anchor).expect("the true anchor binds");
+        assert!(profile.enrolable());
+        for name in ["rotate", "vibrate"] {
+            let ch = profile.channel(name).expect("channel carried");
+            let via = ch.stop_via.as_ref().expect("combined stop recorded");
+            assert_eq!(via.kind, "combined");
+            assert_eq!(via.char_uuid, "0000a042-0000-1000-8000-00805f9b34fb");
+            assert_eq!(via.bytes, vec![0u8]);
+        }
+        let report = build_report(&id, "entry-freeze", &profile);
+        let channels = report["channels"].as_array().expect("channels");
+        assert_eq!(channels.len(), 2);
+        for ch in channels {
+            assert_eq!(ch["stop_via"], json!("combined"), "{}", ch["name"]);
+            assert_eq!(ch["offered"], json!(true), "{}", ch["name"]);
+            assert_eq!(ch["derived"], json!(false), "{}", ch["name"]);
+        }
+    }
+
+    #[test]
+    fn bind_carries_a_derived_channel_unmapped_under_the_revision() {
+        // The derived-channel class binds end to end —
+        // and the derived channel stays what it is:
+        // carried in the bound profile with its
+        // derivation intact, reported unmapped, never
+        // laundered into an executable channel (the
+        // runtime refuses it at execution by name;
+        // that gate is the provider's, exercised in
+        // its own battery).
+        let (payload, anchor) = payload_from_wizard_rev(DERIVED_WIZARD, 2);
+        assert_eq!(anchor, "C0:00:00:00:00:45");
+        let id = payload["id"].as_str().expect("id").to_string();
+        let doc = verify_payload(&payload, &id, &"0".repeat(64)).expect("payload verifies");
+        let profile = complete_and_verify(&doc, &anchor).expect("the true anchor binds");
+        assert!(profile.enrolable());
+        let oscillate = profile
+            .channel("oscillate")
+            .expect("derived channel carried");
+        let derived = oscillate.derived.as_ref().expect("derivation intact");
+        assert_eq!(derived.from_channel, "vibrate");
+        let report = build_report(&id, "entry-freeze", &profile);
+        let channels = report["channels"].as_array().expect("channels");
+        let osc = channels
+            .iter()
+            .find(|c| c["name"] == json!("oscillate"))
+            .expect("oscillate reported");
+        assert_eq!(osc["derived"], json!(true));
+        assert_eq!(osc["offered"], json!(false));
+        let vib = channels
+            .iter()
+            .find(|c| c["name"] == json!("vibrate"))
+            .expect("base reported");
+        assert_eq!(vib["offered"], json!(true));
+        assert_eq!(vib["derived"], json!(false));
+    }
+
+    #[test]
+    fn bind_refuses_a_combined_stop_profile_with_an_altered_stop_char() {
+        // CONTROL: the enrolled document's combined-stop
+        // characteristic altered after the freeze — the
+        // completion no longer reconstructs the frozen
+        // bytes, and the bind refuses by name
+        // (BRIDGE-FREEZE) before anything loads.
+        let (mut payload, anchor) = payload_from_wizard_rev(COMBINED_WIZARD, 2);
+        payload["document"]["profile"]["channels"][0]["stop"]["via"]["char_uuid"] =
+            json!("0000a099-0000-1000-8000-00805f9b34fb");
+        let id = payload["id"].as_str().expect("id").to_string();
+        let doc = verify_payload(&payload, &id, &"0".repeat(64)).expect("payload verifies");
+        let refusal = complete_and_verify(&doc, &anchor)
+            .expect_err("an altered stop characteristic must refuse");
+        assert_eq!(refusal.code, "BRIDGE-FREEZE");
     }
 
     #[test]
