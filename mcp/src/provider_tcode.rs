@@ -323,6 +323,7 @@ impl DeviceProvider for TcodeProvider {
                 "reported"
             },
             class_marks: Vec::new(),
+            diagnostics: None,
         }])
     }
 

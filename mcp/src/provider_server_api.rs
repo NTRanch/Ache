@@ -527,6 +527,7 @@ fn serverapi_toy_to_device(toy: &Toy) -> Device {
         capabilities,
         capability_source,
         class_marks: Vec::new(),
+        diagnostics: None,
     }
 }
 
@@ -713,6 +714,7 @@ impl FakeServerApi {
                 capabilities: vec![capability("Vibrate")],
                 capability_source: "fixture",
                 class_marks: Vec::new(),
+                diagnostics: None,
             },
             Device {
                 id: "serverapi:fixture-duo".to_string(),
@@ -723,6 +725,7 @@ impl FakeServerApi {
                 capabilities: vec![capability("Vibrate"), capability("Rotate")],
                 capability_source: "fixture",
                 class_marks: Vec::new(),
+                diagnostics: None,
             },
         ]
     }

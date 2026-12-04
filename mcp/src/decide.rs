@@ -127,6 +127,14 @@ impl Feature {
     }
 }
 
+/// The API maximum for a wire feature name, where the feature is
+/// in the gate vocabulary (A3's load-time advisory computes
+/// implied strengths on this scale).
+#[must_use]
+pub fn feature_api_max(action: &str) -> Option<u8> {
+    Feature::from_action(action).map(|f| f.api_max)
+}
+
 /// Pattern feature letters from the wire contract: `v r p t f s d o`.
 /// An empty feature string is valid and means every function responds.
 const PATTERN_FEATURE_LETTERS: &[u8] = b"vrptfsdo";

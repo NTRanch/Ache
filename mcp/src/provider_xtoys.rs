@@ -742,6 +742,7 @@ impl XtoysProvider {
             capabilities,
             capability_source: if self.fixture { "fixture" } else { "declared" },
             class_marks,
+            diagnostics: None,
         }
     }
 

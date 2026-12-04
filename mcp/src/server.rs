@@ -24,6 +24,7 @@
 //! This module owns what neither may touch: the handlers, the tool
 //! definitions (served raw, unchanged), and the safety state.
 
+use std::collections::HashMap;
 use std::sync::{Arc, Condvar, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
@@ -34,18 +35,18 @@ use crate::automation::{Automation, Event, TICK_MS};
 use crate::config::{Config, TransportKind};
 use crate::decide::{
     AllowedOutput, Decision, Feature, FunctionIntent, OutputIntent, PatternIntent, PresetIntent,
-    ScorePart, TOY_ID_BYTES_MAX, decide, decide_plan, decide_score, lovense_wire,
+    ScorePart, TOY_ID_BYTES_MAX, decide, decide_plan, decide_score, feature_api_max, lovense_wire,
 };
 use crate::error::{AcheError, ErrorCode};
 use crate::game::{self, GameEvent};
-use crate::pattern::{Function, Pattern};
+use crate::pattern::{EXPRESSION_TICK_MS, Function, Pattern};
 use crate::provider::{Device, DeviceProvider, InertProvider, LovenseProvider, ProviderId};
 use crate::provider_server_api::{NoPairing, PairingProvider};
 use crate::provider_tcode::TcodeProvider;
 use crate::rumble::{self, RumbleEvent};
 use crate::session::{
-    AxisView, CompiledSession, Gated, Library, SESSION_FORMAT, SessionRun, artefact_line,
-    gate_proposed, seed_library,
+    AxisView, CompiledSession, Emit, Gated, Library, Proposed, SESSION_FORMAT, SessionRun,
+    artefact_line, gate_proposed, seed_library,
 };
 use crate::state::SafetyState;
 use crate::transport::Transport;
@@ -159,6 +160,12 @@ struct ProgramReport {
     stream_hash: Option<String>,
     stop_reason: Option<String>,
     log: Vec<String>,
+    /// A3: the structured refusal artefact when the run ended on
+    /// a gate refusal — the step, lane, value, and refusal code
+    /// (feature-adaptation DESIGN.md §3). Emitted only when the
+    /// run was refused, so unrefused runs keep their artefact
+    /// shape.
+    refusal: Option<Value>,
 }
 
 impl ProgramReport {
@@ -182,7 +189,7 @@ impl ProgramReport {
     }
 
     fn to_json(&self, session: &CompiledSession) -> Value {
-        json!({
+        let mut value = json!({
             "session": session.id,
             "session_hash": session.hash,
             "duration_ms": session.duration_ms,
@@ -192,7 +199,11 @@ impl ProgramReport {
             "stop_reason": self.stop_reason,
             "stream_hash": self.stream_hash,
             "log": self.log,
-        })
+        });
+        if let Some(refusal) = &self.refusal {
+            value["refusal"] = refusal.clone();
+        }
+        value
     }
 }
 
@@ -1176,6 +1187,7 @@ impl Server {
         }
         let mut library = self.library.lock().unwrap();
         let full = |n: usize| n >= LIBRARY_ENTRIES_MAX;
+        let ceiling = self.config.intensity_ceiling;
         let pattern_entry = |library: &mut Library, p: Pattern| -> Result<Value, AcheError> {
             if full(library.patterns.len()) && !library.patterns.contains_key(p.id()) {
                 return Err(AcheError::new(
@@ -1183,8 +1195,35 @@ impl Server {
                     "the pattern library is full",
                 ));
             }
-            let value = json!({"kind": "pattern", "id": p.id(), "hash": p.hash(),
+            let mut value = json!({"kind": "pattern", "id": p.id(), "hash": p.hash(),
                 "function": p.function().as_str(), "total_ms": p.total_ms()});
+            // A3 load-time advisory (feature-adaptation DESIGN.md
+            // §3): advisory ONLY — it neither refuses the load nor
+            // pre-approves the run. Each step whose implied
+            // strength at the function's gate maximum exceeds the
+            // CURRENT config ceiling is named, so the operator
+            // sees at load the step a run would stop at. The
+            // play-time law still decides at emission, against
+            // live state.
+            if let Some(feature) = p.function().gate_feature()
+                && let Some(api_max) = feature_api_max(feature)
+            {
+                let advisories: Vec<Value> = p
+                    .sample(EXPRESSION_TICK_MS, 0)
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(step, percent)| {
+                        let strength = (u32::from(*percent) * u32::from(api_max) + 50) / 100;
+                        (strength > u32::from(ceiling)).then(|| {
+                            json!({"step": step, "t_ms": step as u64 * EXPRESSION_TICK_MS,
+                                "percent": percent, "strength": strength})
+                        })
+                    })
+                    .collect();
+                if !advisories.is_empty() {
+                    value["advisories"] = Value::Array(advisories);
+                }
+            }
             library.patterns.insert(p.id().to_string(), p);
             Ok(value)
         };
@@ -1230,6 +1269,9 @@ impl Server {
                     return refuse("the session library is full");
                 }
                 library.sessions.insert(compiled.id.clone(), spec.clone());
+                library
+                    .session_hashes
+                    .insert(compiled.id.clone(), compiled.hash.clone());
                 Ok(
                     json!({"kind": "session", "id": compiled.id, "hash": compiled.hash,
                     "duration_ms": compiled.duration_ms,
@@ -1258,12 +1300,16 @@ impl Server {
         function: Option<&str>,
     ) -> Result<Value, AcheError> {
         let refuse = |m: String| Err(AcheError::new(ErrorCode::RequestInvalid, m));
+        let mut load_hash: Option<String> = None;
         let spec = {
             let library = self.library.lock().unwrap();
             match (session, pattern, pack, device) {
                 (Some(id), None, None, None) if function.is_none() => {
                     match library.sessions.get(id) {
-                        Some(spec) => spec.clone(),
+                        Some(spec) => {
+                            load_hash = library.session_hashes.get(id).cloned();
+                            spec.clone()
+                        }
                         None => return refuse(format!("session {id:?} is not loaded")),
                     }
                 }
@@ -1300,6 +1346,22 @@ impl Server {
             let library = self.library.lock().unwrap();
             Arc::new(CompiledSession::compile(&spec, &library, &devices)?)
         };
+        // A3 freeze binding (feature-adaptation DESIGN.md §3): a
+        // session run binds the freeze it was loaded under. If a
+        // member document changed after load — one byte is
+        // enough — the recompiled hash differs and the run
+        // refuses here, before any state changes or emissions.
+        if let Some(expected) = &load_hash
+            && *expected != compiled.hash
+        {
+            return refuse(format!(
+                "freeze_mismatch: session {session:?} was loaded under freeze {expected} \
+                 but its members now compile to {}; a run binds the load-time freeze — \
+                 reload the session to run the changed members \
+                 (feature-adaptation DESIGN.md §3)",
+                compiled.hash
+            ));
+        }
         let _output = self.output_lock.lock().unwrap();
         if self.score_running() || self.program_running() || self.lock_state().output_active() {
             return refuse("stop active output before starting a program".into());
@@ -1812,8 +1874,65 @@ struct ProgramWorker {
 enum Halt {
     Stopped,
     Finished(String),
-    Denied(AcheError),
+    Denied(AcheError, Value),
     Dropped(AcheError),
+}
+
+/// The A3 refusal artefact for one gate-denied proposal: when
+/// (t_ms), which step of the lane (counting the lane's prior
+/// emissions), which lane and device, the percent and the gate
+/// strength it implied, and the refusal code. Names the step the
+/// play-time law stopped at — never a clamp, never a skip.
+fn refusal_artefact(
+    session: &CompiledSession,
+    proposed: &Proposed,
+    t_ms: u64,
+    lane_steps: &HashMap<String, u64>,
+    error: &AcheError,
+) -> Value {
+    match proposed {
+        Proposed::Feature {
+            device,
+            feature,
+            percent,
+            max,
+        } => {
+            let device_id = &session.devices[*device].id;
+            let lane = session
+                .lanes
+                .iter()
+                .find(|l| {
+                    l.device == *device
+                        && matches!(l.emit, Emit::Feature { feature: f, .. } if f == *feature)
+                })
+                .map(|l| l.binding.clone());
+            let step = lane_steps
+                .get(&format!("{device_id}:{feature}"))
+                .copied()
+                .unwrap_or(0);
+            json!({
+                "t_ms": t_ms,
+                "step": step,
+                "lane": lane,
+                "device": device_id,
+                "feature": feature,
+                "percent": percent,
+                "value": (u32::from(*percent) * u32::from(*max) + 50) / 100,
+                "code": error.code.as_str(),
+            })
+        }
+        Proposed::Axes { device, values } => {
+            json!({
+                "t_ms": t_ms,
+                "device": session.devices[*device].id,
+                "axes": values
+                    .iter()
+                    .map(|(axis, percent)| json!({"axis": axis, "percent": percent}))
+                    .collect::<Vec<_>>(),
+                "code": error.code.as_str(),
+            })
+        }
+    }
 }
 
 impl ProgramWorker {
@@ -1861,6 +1980,9 @@ impl ProgramWorker {
     fn run(self) {
         let session = Arc::clone(&self.run.session);
         let mut run = SessionRun::new(&session);
+        // A3: per-lane emission counts, so a refusal artefact can
+        // name the refused step (the lane's next step index).
+        let mut lane_steps: HashMap<String, u64> = HashMap::new();
         let start = Instant::now();
         let halt = loop {
             // Wait for this quantum's deadline, waking at once on a stop.
@@ -1899,7 +2021,8 @@ impl ProgramWorker {
                 let gated = match gate_proposed(&session, proposed, &snapshot, Some(&view)) {
                     Ok(gated) => gated,
                     Err(error) => {
-                        halt = Some(Halt::Denied(error));
+                        let artefact = refusal_artefact(&session, proposed, t, &lane_steps, &error);
+                        halt = Some(Halt::Denied(error, artefact));
                         break;
                     }
                 };
@@ -1916,6 +2039,16 @@ impl ProgramWorker {
                     .lock()
                     .unwrap()
                     .record(&artefact_line(&session, t, &gated), clamps);
+                if let Gated::Output {
+                    device,
+                    plan: AllowedOutput::Function { feature, .. },
+                    ..
+                } = &gated
+                {
+                    *lane_steps
+                        .entry(format!("{}:{feature}", session.devices[*device].id))
+                        .or_insert(0) += 1;
+                }
             }
             self.run.report.lock().unwrap().t_ms = t;
             if let Some(halt) = halt {
@@ -1942,7 +2075,7 @@ impl ProgramWorker {
                 }
                 reason
             }
-            Halt::Denied(error) => {
+            Halt::Denied(error, artefact) => {
                 let _output = self.output_lock.lock().unwrap();
                 self.zero_all();
                 self.reset_input_routers();
@@ -1950,6 +2083,7 @@ impl ProgramWorker {
                     .lock()
                     .unwrap()
                     .zero_and_disarm("program halted by the gate; re-arm required");
+                self.run.report.lock().unwrap().refusal = Some(artefact);
                 format!("gate_denied: {}: {}", error.code.as_str(), error.message)
             }
             Halt::Dropped(error) => {
@@ -4512,6 +4646,7 @@ mod score_tests {
                 capabilities,
                 capability_source: "fixture",
                 class_marks: Vec::new(),
+                diagnostics: None,
             }
         })
         .collect()
@@ -6480,5 +6615,393 @@ mod game_tests {
         // The identical line under a 100% ceiling is admitted.
         let (server, _executed) = strobe_rig(100);
         server.game_ingest(line, 0).unwrap();
+    }
+}
+
+// --- A3 play-time law gates --------------------------------------------
+
+#[cfg(test)]
+mod a3_tests {
+    use super::*;
+    use crate::decide::AxisLimit;
+    use crate::provider::FakeButtplug;
+    use crate::provider_tcode::{DeviceKind, RecordingLink};
+    use crate::transport::from_config;
+
+    const OPEN: [AxisLimit; 6] = [AxisLimit {
+        min: 0,
+        max: 100,
+        max_step: 100,
+    }; 6];
+
+    struct A3Rig {
+        server: Server,
+        executed: Arc<Mutex<Vec<AllowedOutput>>>,
+        zeros: Arc<Mutex<u32>>,
+    }
+
+    fn a3_rig(ceiling: u8) -> A3Rig {
+        let config = Config {
+            intensity_ceiling: ceiling,
+            ..Config::default()
+        };
+        let fixture = FakeButtplug::new();
+        let executed = fixture.executed_log();
+        let zeros = fixture.zero_log();
+        let link = RecordingLink::new();
+        let tcode = TcodeProvider::new("mock", DeviceKind::Sr6, OPEN, Box::new(link));
+        let transport = from_config(&config);
+        let server = Server::new(config, transport)
+            .with_buttplug(Box::new(fixture))
+            .with_tcode(tcode);
+        A3Rig {
+            server,
+            executed,
+            zeros,
+        }
+    }
+
+    fn call(server: &Server, name: &str, arguments: Value) -> (Value, bool) {
+        let result = server
+            .dispatch_call(name, Some(arguments))
+            .expect("no protocol error");
+        let text = result["content"][0]["text"].as_str().unwrap();
+        (
+            serde_json::from_str(text).unwrap(),
+            result["isError"].as_bool().unwrap(),
+        )
+    }
+
+    fn ok(server: &Server, name: &str, arguments: Value) -> Value {
+        let (value, is_error) = call(server, name, arguments);
+        assert!(!is_error, "{name} failed: {value}");
+        value
+    }
+
+    fn wait_for(what: &str, limit_ms: u64, mut done: impl FnMut() -> bool) {
+        let start = Instant::now();
+        while !done() {
+            assert!(
+                start.elapsed() < Duration::from_millis(limit_ms),
+                "timed out waiting for {what}"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    fn program(server: &Server) -> Value {
+        ok(server, "lovense_status", json!({}))["program"].clone()
+    }
+
+    fn wait_program_end(server: &Server) {
+        wait_for("program end", 6_000, || program(server)["running"] == false);
+    }
+
+    /// A square-step pattern: exact percent steps, 500 ms each by
+    /// default shape of the caller's (percent, ms) list.
+    fn square_pattern(id: &str, steps: &[(u8, u64)]) -> Value {
+        let blocks: Vec<Value> = steps
+            .iter()
+            .map(|(top, ms)| json!({"kind": "square", "top": top, "duration_ms": ms}))
+            .collect();
+        json!({"format": "ache.pattern/v1", "id": id, "function": "Vibrate",
+            "sections": [{"blocks": blocks}], "loop": "once"})
+    }
+
+    /// The gate-visible transcript: Function strengths executed
+    /// on one device, in order.
+    fn strengths_for(rig: &A3Rig, device: &str) -> Vec<i64> {
+        rig.executed
+            .lock()
+            .unwrap()
+            .iter()
+            .filter_map(|plan| match plan {
+                AllowedOutput::Function {
+                    toy,
+                    strength,
+                    feature,
+                    ..
+                } if toy == device && feature == "Vibrate" => Some(*strength),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// PLAN.md A3 gate 1 + gate 3: a pattern with one over-ceiling
+    /// step. At load, the advisory names the step. At run, the run
+    /// stops at exactly that step: zero emissions after it, a
+    /// synchronous zero, the master latched off, and a refusal
+    /// artefact naming step, lane, value, and `over_ceiling`.
+    /// No-skip proof: the refused step is followed by zero further
+    /// steps, ever.
+    #[test]
+    fn over_ceiling_step_stops_the_run_at_exactly_that_step() {
+        let rig = a3_rig(12);
+        let loaded = ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": square_pattern("a3p", &[(50, 500), (100, 500), (50, 500)])}),
+        );
+        // Advisory: the 100% step implies strength 20 on the
+        // Vibrate gate scale (max 20); the ceiling is 12. Sampled
+        // on the 250 ms grid, the over steps are 2 and 3.
+        let advisories = loaded["advisories"].as_array().expect("advisory present");
+        assert_eq!(advisories.len(), 2, "{advisories:?}");
+        assert_eq!(advisories[0]["step"], 2);
+        assert_eq!(advisories[0]["t_ms"], 500);
+        assert_eq!(advisories[0]["percent"], 100);
+        assert_eq!(advisories[0]["strength"], 20);
+
+        ok(&rig.server, "lovense_arm", json!({}));
+        ok(
+            &rig.server,
+            "ache_program_run",
+            json!({"pattern": "a3p", "device": "buttplug:0"}),
+        );
+        wait_program_end(&rig.server);
+        let report = program(&rig.server);
+        assert!(
+            report["stop_reason"]
+                .as_str()
+                .unwrap()
+                .starts_with("gate_denied: over_ceiling"),
+            "{report}"
+        );
+        let refusal = &report["refusal"];
+        assert_eq!(refusal["t_ms"], 500, "{refusal}");
+        assert_eq!(
+            refusal["step"], 1,
+            "one prior emission on the lane: {refusal}"
+        );
+        assert_eq!(refusal["lane"], "main");
+        assert_eq!(refusal["device"], "buttplug:0");
+        assert_eq!(refusal["feature"], "Vibrate");
+        assert_eq!(refusal["percent"], 100);
+        assert_eq!(refusal["value"], 20);
+        assert_eq!(refusal["code"], "over_ceiling");
+        // Exactly the in-ceiling first step was emitted; the
+        // refused step and everything after it never were.
+        assert_eq!(strengths_for(&rig, "buttplug:0"), vec![10]);
+        // A synchronous zero accompanied the halt, and the master
+        // latched off.
+        assert!(
+            *rig.zeros.lock().unwrap() >= 1,
+            "the halt zeroes synchronously"
+        );
+        let status = ok(&rig.server, "lovense_status", json!({}));
+        assert_eq!(status["armed"], false, "the master is latched off");
+        // No-skip proof: well past the pattern's full duration,
+        // the transcript has not grown.
+        std::thread::sleep(Duration::from_millis(800));
+        assert_eq!(strengths_for(&rig, "buttplug:0"), vec![10]);
+    }
+
+    /// PLAN.md A3 gate 1 control: the same pattern shape with the
+    /// peak inside the ceiling runs to completion — and under a
+    /// ceiling of 20 the original pattern loads with no advisory
+    /// and also completes, emitting every step.
+    #[test]
+    fn within_ceiling_patterns_run_to_completion() {
+        // Peak inside the ceiling (12): 50% of 20 = 10 throughout.
+        let rig = a3_rig(12);
+        let loaded = ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": square_pattern("a3ok", &[(50, 500), (50, 500), (50, 500)])}),
+        );
+        assert!(
+            loaded.get("advisories").is_none(),
+            "nothing over the ceiling, no advisory: {loaded}"
+        );
+        ok(&rig.server, "lovense_arm", json!({}));
+        ok(
+            &rig.server,
+            "ache_program_run",
+            json!({"pattern": "a3ok", "device": "buttplug:0"}),
+        );
+        wait_program_end(&rig.server);
+        let report = program(&rig.server);
+        assert_eq!(report["stop_reason"], "session_duration", "{report}");
+        assert!(
+            report.get("refusal").is_none(),
+            "no refusal artefact: {report}"
+        );
+        // The constant step emits at t=0 and once more at the
+        // 750 ms held-output refresh — two identical emissions,
+        // both in-ceiling, and the run completes.
+        assert_eq!(strengths_for(&rig, "buttplug:0"), vec![10, 10]);
+
+        // The gate-1 pattern under a ceiling of 20: strength 20 is
+        // not over 20, so it loads clean and completes with every
+        // step emitted in order.
+        let rig = a3_rig(20);
+        let loaded = ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": square_pattern("a3p", &[(50, 500), (100, 500), (50, 500)])}),
+        );
+        assert!(loaded.get("advisories").is_none(), "{loaded}");
+        ok(&rig.server, "lovense_arm", json!({}));
+        ok(
+            &rig.server,
+            "ache_program_run",
+            json!({"pattern": "a3p", "device": "buttplug:0"}),
+        );
+        wait_program_end(&rig.server);
+        let report = program(&rig.server);
+        assert_eq!(report["stop_reason"], "session_duration", "{report}");
+        assert_eq!(strengths_for(&rig, "buttplug:0"), vec![10, 20, 10]);
+    }
+
+    /// PLAN.md A3 gate 2: a pattern authored and loaded under a
+    /// wide ceiling, run after the operator lowers the config
+    /// ceiling, refuses at the first newly-over-ceiling step —
+    /// play-time gating, not load-time. The two loads produce the
+    /// identical frozen pattern (same hash): only the live
+    /// ceiling changed.
+    #[test]
+    fn lowered_ceiling_refuses_at_play_time_not_load_time() {
+        let spec = square_pattern("a3p", &[(50, 500), (100, 500), (50, 500)]);
+        let wide = a3_rig(20);
+        let wide_load = ok(
+            &wide.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": spec.clone()}),
+        );
+        assert!(wide_load.get("advisories").is_none());
+
+        let lowered = a3_rig(12);
+        let lowered_load = ok(
+            &lowered.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": spec}),
+        );
+        assert_eq!(
+            lowered_load["hash"], wide_load["hash"],
+            "the identical frozen pattern in both worlds"
+        );
+        ok(&lowered.server, "lovense_arm", json!({}));
+        ok(
+            &lowered.server,
+            "ache_program_run",
+            json!({"pattern": "a3p", "device": "buttplug:0"}),
+        );
+        wait_program_end(&lowered.server);
+        let report = program(&lowered.server);
+        let refusal = &report["refusal"];
+        assert_eq!(refusal["t_ms"], 500, "{refusal}");
+        assert_eq!(refusal["step"], 1);
+        assert_eq!(refusal["value"], 20);
+        assert_eq!(refusal["code"], "over_ceiling");
+        assert_eq!(strengths_for(&lowered, "buttplug:0"), vec![10]);
+    }
+
+    /// PLAN.md A3 gate 4: a pattern document altered after the
+    /// session was loaded (one value changed — a different freeze)
+    /// refuses the run by freeze mismatch, with zero emissions.
+    /// Control: the unaltered document runs to completion.
+    #[test]
+    fn freeze_drift_refuses_the_run_before_any_emission() {
+        let session = json!({"format": "ache.session/v1", "id": "a3s", "duration_ms": 1500,
+            "bindings": [{"id": "main", "device": "buttplug:0", "function": "Vibrate",
+                          "source": {"pattern": "a3p"}}]});
+        // Control: unaltered members run.
+        let rig = a3_rig(20);
+        ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": square_pattern("a3p", &[(50, 500), (100, 500), (50, 500)])}),
+        );
+        ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "session", "spec": session.clone()}),
+        );
+        ok(&rig.server, "lovense_arm", json!({}));
+        ok(&rig.server, "ache_program_run", json!({"session": "a3s"}));
+        wait_program_end(&rig.server);
+        assert_eq!(program(&rig.server)["stop_reason"], "session_duration");
+        assert_eq!(strengths_for(&rig, "buttplug:0"), vec![10, 20, 10]);
+
+        // Drifted: the pattern document changes after load (the
+        // last step's top moves 50 → 51: a new freeze).
+        let rig = a3_rig(20);
+        let v1 = ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": square_pattern("a3p", &[(50, 500), (100, 500), (50, 500)])}),
+        );
+        ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "session", "spec": session}),
+        );
+        let v2 = ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": square_pattern("a3p", &[(50, 500), (100, 500), (51, 500)])}),
+        );
+        assert_ne!(
+            v1["hash"], v2["hash"],
+            "the altered document is a new freeze"
+        );
+        let (error, is_error) = call(&rig.server, "ache_program_run", json!({"session": "a3s"}));
+        assert!(is_error, "the drifted run must refuse: {error}");
+        let message = error["error"]["message"].as_str().unwrap();
+        assert!(
+            message.contains("freeze_mismatch"),
+            "the refusal names the freeze mismatch: {message}"
+        );
+        assert!(
+            rig.executed.lock().unwrap().is_empty(),
+            "zero emissions on a freeze refusal"
+        );
+    }
+
+    /// PLAN.md A3 gate 5: multi-lane atomicity. A two-lane
+    /// pattern whose second lane is refused stops the first lane
+    /// in the same tick window — the transcript shows no
+    /// first-lane emission after the refusal, then or later.
+    #[test]
+    fn two_lane_refusal_stops_the_first_lane_in_the_same_window() {
+        let rig = a3_rig(12);
+        ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": square_pattern("low", &[(50, 2000)])}),
+        );
+        ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": square_pattern("spike", &[(50, 500), (100, 500), (50, 1000)])}),
+        );
+        let session = json!({"format": "ache.session/v1", "id": "duo", "duration_ms": 2000,
+        "bindings": [
+            {"id": "a", "device": "buttplug:0", "function": "Vibrate", "source": {"pattern": "low"}},
+            {"id": "b", "device": "buttplug:1", "function": "Vibrate", "source": {"pattern": "spike"}}
+        ]});
+        ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "session", "spec": session}),
+        );
+        ok(&rig.server, "lovense_arm", json!({}));
+        ok(&rig.server, "ache_program_run", json!({"session": "duo"}));
+        wait_program_end(&rig.server);
+        let report = program(&rig.server);
+        let refusal = &report["refusal"];
+        assert_eq!(refusal["lane"], "b", "{refusal}");
+        assert_eq!(refusal["device"], "buttplug:1");
+        assert_eq!(refusal["t_ms"], 500);
+        assert_eq!(refusal["code"], "over_ceiling");
+        // Each lane emitted exactly its first, in-ceiling step.
+        assert_eq!(strengths_for(&rig, "buttplug:0"), vec![10]);
+        assert_eq!(strengths_for(&rig, "buttplug:1"), vec![10]);
+        // And nothing more, ever: lane A does not ride on.
+        std::thread::sleep(Duration::from_millis(800));
+        assert_eq!(strengths_for(&rig, "buttplug:0"), vec![10]);
+        assert_eq!(strengths_for(&rig, "buttplug:1"), vec![10]);
+        let status = ok(&rig.server, "lovense_status", json!({}));
+        assert_eq!(status["armed"], false);
     }
 }

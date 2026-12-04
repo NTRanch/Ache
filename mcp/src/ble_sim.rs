@@ -46,6 +46,19 @@ pub const WRITE_ONLY_CHAR: &str = "0000a032-0000-1000-8000-00805f9b34fb";
 pub const HID_SERVICE: &str = "00001812-0000-1000-8000-00805f9b34fb";
 pub const HID_REPORT_CHAR: &str = "00002a4d-0000-1000-8000-00805f9b34fb";
 pub const COMBINED_STOP_SERVICE: &str = "0000a041-0000-1000-8000-00805f9b34fb";
+/// A2 telemetry (DESIGN.md §2): the standard Battery Service and
+/// Device Information Service, full 128-bit forms.
+pub const BATTERY_SERVICE: &str = "0000180f-0000-1000-8000-00805f9b34fb";
+pub const BATTERY_LEVEL: &str = "00002a19-0000-1000-8000-00805f9b34fb";
+pub const DEVICE_INFO_SERVICE: &str = "0000180a-0000-1000-8000-00805f9b34fb";
+pub const DIS_MANUFACTURER: &str = "00002a29-0000-1000-8000-00805f9b34fb";
+pub const DIS_MODEL: &str = "00002a24-0000-1000-8000-00805f9b34fb";
+pub const DIS_FIRMWARE: &str = "00002a26-0000-1000-8000-00805f9b34fb";
+
+/// Every characteristic that lives inside the two telemetry
+/// services. Reads of these are the A2 telemetry reads the
+/// cadence gate counts; writes to them must never happen.
+pub const TELEMETRY_CHARS: &[&str] = &[BATTERY_LEVEL, DIS_MANUFACTURER, DIS_MODEL, DIS_FIRMWARE];
 pub const COMBINED_STOP_CHAR: &str = "0000a042-0000-1000-8000-00805f9b34fb";
 
 pub const OK: &[u8] = b"OK;";
@@ -267,6 +280,18 @@ pub struct Persona {
     /// Set by DROP's tick when its deadline passes; the radio
     /// consumes it and severs the slot's connections.
     pub pending_disconnect: Option<&'static str>,
+    /// A2 battery script (telemetry personas only): the live
+    /// Battery Level, draining one step per `drain_every_ticks`
+    /// ticks spent emitting.
+    battery: Option<BatteryScript>,
+}
+
+/// The draining-battery script a telemetry persona runs.
+#[derive(Clone, Copy, Debug)]
+struct BatteryScript {
+    level: u8,
+    drain_every_ticks: i64,
+    emitting_ticks: i64,
 }
 
 impl Persona {
@@ -290,6 +315,7 @@ impl Persona {
             kind,
             sinks: Vec::new(),
             pending_disconnect: None,
+            battery: None,
         }
     }
 
@@ -433,6 +459,62 @@ impl Persona {
         )
     }
 
+    /// A2 telemetry persona: a UART-ASCII unit (verified stop, so
+    /// it enrols) that also carries the Battery Service and the
+    /// Device Information Service. `battery` is the Battery Level
+    /// at power-on; it drains one step per `drain_every_ticks`
+    /// ticks spent emitting. The drift variant of DESIGN.md §2 is
+    /// this same unit presenting a `firmware` string that differs
+    /// from the one its enrolled profile recorded.
+    pub fn telemetry(battery: u8, drain_every_ticks: i64, firmware: &str) -> Persona {
+        let dis_char = |uuid: &str, value: &str| SimCharacteristic {
+            uuid: uuid.to_string(),
+            properties: vec!["read".to_string()],
+            value: value.as_bytes().to_vec(),
+        };
+        let mut services = nus_table();
+        services.push(SimService {
+            uuid: BATTERY_SERVICE.into(),
+            characteristics: vec![SimCharacteristic::new(BATTERY_LEVEL, &["read"])],
+        });
+        services.push(SimService {
+            uuid: DEVICE_INFO_SERVICE.into(),
+            characteristics: vec![
+                dis_char(DIS_MANUFACTURER, "AcheSim"),
+                dis_char(DIS_MODEL, "Telemetry One"),
+                dis_char(DIS_FIRMWARE, firmware),
+            ],
+        });
+        let mut persona = Persona::base(
+            "TELEMETRY",
+            "AcheSimTelemetry",
+            services,
+            vec![("vibrate", 0)],
+            PersonaKind::UartAscii,
+        );
+        persona.battery = Some(BatteryScript {
+            level: battery,
+            drain_every_ticks,
+            emitting_ticks: 0,
+        });
+        persona
+    }
+
+    /// The persona's live Battery Level, where it carries one.
+    pub fn battery_level(&self) -> Option<u8> {
+        self.battery.map(|b| b.level)
+    }
+
+    /// Record a telemetry read in the ground-truth log (called by
+    /// the connection funnel for reads of telemetry
+    /// characteristics only; the A2 cadence gate counts these).
+    pub fn note_telemetry_read(&mut self, char_uuid: &str) {
+        if TELEMETRY_CHARS.contains(&char_uuid) {
+            self.log
+                .event(self.tick_now, "telemetry-read", json!({"char": char_uuid}));
+        }
+    }
+
     pub fn persona_id(&self) -> &'static str {
         self.persona_id
     }
@@ -508,6 +590,13 @@ impl Persona {
         if !ch.has("read") {
             return Err(format!("not readable: {char_uuid}"));
         }
+        // The Battery Level is live state, not the table's static
+        // value: it drains while the unit emits.
+        if char_uuid == BATTERY_LEVEL
+            && let Some(battery) = &self.battery
+        {
+            return Ok(vec![battery.level]);
+        }
         Ok(match &self.kind {
             PersonaKind::SingleWrite | PersonaKind::Drop { .. } => {
                 vec![u8::try_from(self.level("vibrate")).unwrap_or(0)]
@@ -527,6 +616,18 @@ impl Persona {
 
     pub fn tick(&mut self, ticks: i64) {
         self.tick_now += ticks;
+        // A2 battery script: drain one step per drain interval
+        // spent emitting (any channel above zero).
+        if let Some(battery) = &mut self.battery
+            && battery.drain_every_ticks > 0
+            && self.levels.iter().any(|(_, level)| *level > 0)
+        {
+            battery.emitting_ticks += ticks;
+            while battery.emitting_ticks >= battery.drain_every_ticks {
+                battery.emitting_ticks -= battery.drain_every_ticks;
+                battery.level = battery.level.saturating_sub(1);
+            }
+        }
         if let PersonaKind::Drop {
             drop_after_ticks,
             emitting_since,
@@ -1063,10 +1164,12 @@ impl BleConnection for SimConnection {
     }
 
     fn read(&mut self, char_uuid: &str) -> Result<Vec<u8>, String> {
-        let radio = self.radio.lock().unwrap();
+        let mut radio = self.radio.lock().unwrap();
         self.require_connected(&radio)?;
         let slot = self.slot(&radio);
-        radio.slots[slot].persona.read(char_uuid)
+        let value = radio.slots[slot].persona.read(char_uuid)?;
+        radio.slots[slot].persona.note_telemetry_read(char_uuid);
+        Ok(value)
     }
 
     fn subscribe(&mut self, char_uuid: &str, inbox: NotifyInbox) -> Result<(), String> {
@@ -1133,6 +1236,10 @@ impl BleTransport for LoopbackTransport {
 
     fn tick(&self, ticks: i64) {
         self.radio.lock().unwrap().tick(ticks);
+    }
+
+    fn now_ticks(&self) -> i64 {
+        self.radio.lock().unwrap().tick_now
     }
 }
 

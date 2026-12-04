@@ -5,6 +5,26 @@ crate version in `mcp/Cargo.toml`.
 
 ## Unreleased
 
+- A2 telemetry + A3 pattern play-time law (ache feature
+  adaptation, 2026-12-03): the BLE provider now reads the
+  standard Battery Service (0x180F) and Device Information
+  Service (0x180A) — at enrolment (recorded in the frozen
+  profile as observed metadata), at enumeration, on arm, and
+  in-session no more often than once per 30 s — and reports
+  battery in the unified model plus RSSI/firmware as device
+  diagnostics. A unit whose live firmware differs from its
+  enrolled value refuses output by name
+  (`profile_drift_firmware`) at arm and at execute, while
+  battery still reads; telemetry characteristics are never
+  written. Patterns now gate per step at play time: the load
+  response carries an advisory naming steps whose implied
+  strength exceeds the current ceiling (advisory only), a run
+  stops at the first over-ceiling step with a synchronous
+  zero, a latched master, and a refusal artefact naming the
+  step, lane, value, and code; and a session run binds its
+  load-time freeze — a member document altered after load
+  refuses the run (`freeze_mismatch`) before any emission.
+
 - Generic-BLE device profiles, bind consumer (generic-BLE
   provider programme tranche T5, 2026-12-03): `provider_ble`
   becomes the crate's one public module — a pure document

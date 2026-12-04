@@ -84,6 +84,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::{Map, Value};
 use sha2::{Digest, Sha256};
 
+use crate::ble_enrol::uuid_alias;
 use crate::ble_pyjson::hex_decode;
 use crate::ble_transport::{BleConnection, BleTransport, ProviderUnavailable, ScanAd, new_inbox};
 use crate::decide::AllowedOutput;
@@ -280,6 +281,20 @@ impl BleChannel {
     }
 }
 
+/// A2 telemetry as recorded in a frozen profile at enrolment
+/// (feature-adaptation DESIGN.md §2): observed metadata only —
+/// never a capability, never gate vocabulary. Profiles frozen
+/// before A2 carry no `telemetry` member and load with `None`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct BleProfileTelemetry {
+    /// The Battery Level characteristic the enrolment read, when
+    /// the unit carries a Battery Service.
+    pub battery_char: Option<String>,
+    /// The firmware revision string observed at enrolment — the
+    /// value runtime reads are drift-compared against.
+    pub firmware: Option<String>,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct BleProfile {
     pub profile_id: String,
@@ -288,6 +303,9 @@ pub struct BleProfile {
     pub anchor: String,
     pub channels: Vec<BleChannel>,
     pub freeze_sha256: String,
+    /// A2 observed telemetry metadata, when the enrolment
+    /// recorded any.
+    pub telemetry: Option<BleProfileTelemetry>,
 }
 
 impl BleProfile {
@@ -339,6 +357,12 @@ impl BleProfile {
             .get("identity")
             .and_then(Value::as_object)
             .ok_or_else(|| BleProfileError::invalid("identity is not an object".to_string()))?;
+        let telemetry = obj.get("telemetry").map(|t| BleProfileTelemetry {
+            battery_char: t["battery"]["char_uuid"].as_str().map(str::to_string),
+            firmware: t["device_information"]["firmware"]
+                .as_str()
+                .map(str::to_string),
+        });
         Ok(BleProfile {
             profile_id,
             device_name: req_str(obj, "device_name")?,
@@ -346,6 +370,7 @@ impl BleProfile {
             anchor: req_str(identity, "anchor")?,
             channels,
             freeze_sha256: actual,
+            telemetry,
         })
     }
 
@@ -969,6 +994,11 @@ pub struct ArmContext {
     pub ambiguous: Vec<String>,
     pub any_enrolable: bool,
     pub target: Option<TargetArm>,
+    /// A2: device ids whose live firmware differs from the value
+    /// their frozen profile recorded at enrolment
+    /// (`profile_drift_firmware`); the gate refuses arm for a
+    /// drifted target by that name.
+    pub drifted: Vec<String>,
 }
 
 /// One arm target's state.
@@ -986,6 +1016,31 @@ struct BleInner {
     picked: HashMap<String, String>,
     route_latched_off: bool,
     last_stop: BTreeMap<String, StopOutcome>,
+    /// A2: the latest telemetry snapshot per device id.
+    telemetry: HashMap<String, TelemetrySnapshot>,
+    /// A2: RSSI by address, from the most recent scan.
+    rssi_by_address: HashMap<String, i64>,
+}
+
+/// A2 telemetry cadence (feature-adaptation DESIGN.md §2): the
+/// runtime polls battery no more often than once per 30 s of
+/// session time; on the transport's logical clock that is 30
+/// ticks. Reads at enumeration and on arm are sanctioned points,
+/// not cadence violations.
+pub const TELEMETRY_CADENCE_TICKS: i64 = 30;
+
+/// One device's latest A2 telemetry snapshot: observed metadata
+/// for the unified record. Advisory only — telemetry never
+/// raises a ceiling, extends a watchdog, or keeps output alive;
+/// the one hard consequence is the firmware drift refusal.
+#[derive(Clone, Debug, PartialEq)]
+pub struct TelemetrySnapshot {
+    pub battery: Option<u8>,
+    pub firmware: Option<String>,
+    pub rssi: Option<i64>,
+    /// Live firmware differs from the enrolled value.
+    pub drifted: bool,
+    pub last_read_tick: Option<i64>,
 }
 
 /// The `ble:` provider: enrolled-profile BLE devices under the
@@ -1009,6 +1064,8 @@ impl BleProvider {
                 picked: HashMap::new(),
                 route_latched_off: false,
                 last_stop: BTreeMap::new(),
+                telemetry: HashMap::new(),
+                rssi_by_address: HashMap::new(),
             }),
         }
     }
@@ -1176,6 +1233,7 @@ impl BleProvider {
         let ads = self.transport.scan()?;
         let mut inner = self.inner.lock().unwrap();
         inner.present = ads.iter().map(|ad| ad.address.clone()).collect();
+        inner.rssi_by_address = ads.iter().map(|ad| (ad.address.clone(), ad.rssi)).collect();
         let names: HashMap<&str, &str> = ads
             .iter()
             .map(|ad| (ad.address.as_str(), ad.name.as_str()))
@@ -1188,13 +1246,17 @@ impl BleProvider {
                 Resolution::Absent => continue, // absent honestly: declared, not live
                 Resolution::Ambiguous => {
                     inner.ambiguous.insert(binding.device_id());
-                    out.push(unified_device(binding, None));
+                    out.push(unified_device(binding, None, None));
                 }
                 Resolution::Live => {
                     let address = address.expect("live resolution carries an address");
                     let scanned = names.get(address.as_str()).map(|n| (*n).to_string());
                     inner.resolved.insert(binding.device_id(), address);
-                    out.push(unified_device(binding, scanned));
+                    // A2: enumeration is a sanctioned telemetry
+                    // read point (cadence-throttled).
+                    self.refresh_telemetry(&mut inner, binding, false);
+                    let snapshot = inner.telemetry.get(&binding.device_id()).cloned();
+                    out.push(unified_device(binding, scanned, snapshot.as_ref()));
                 }
             }
         }
@@ -1205,7 +1267,31 @@ impl BleProvider {
     /// fresh enumeration.
     pub fn arm_context(&self, target: Option<&str>) -> ArmContext {
         let _ = self.enumerate();
+        // A2: arm is the second sanctioned telemetry read point —
+        // the drift comparison is made against a fresh read, not
+        // a stale cache.
+        {
+            let mut inner = self.inner.lock().unwrap();
+            for binding in &self.bindings {
+                if inner.resolved.contains_key(&binding.device_id()) {
+                    self.refresh_telemetry(&mut inner, binding, true);
+                }
+            }
+        }
         let ambiguous = self.ambiguous_devices();
+        let drifted = {
+            let inner = self.inner.lock().unwrap();
+            self.bindings
+                .iter()
+                .filter(|b| {
+                    inner
+                        .telemetry
+                        .get(&b.device_id())
+                        .is_some_and(|t| t.drifted)
+                })
+                .map(|b| b.device_id())
+                .collect()
+        };
         ArmContext {
             binding_count: self.bindings.len(),
             ambiguous: ambiguous.into_iter().collect(),
@@ -1214,7 +1300,135 @@ impl BleProvider {
                 None => TargetArm::Missing,
                 Some(b) => TargetArm::Enrolable(b.profile.enrolable()),
             }),
+            drifted,
         }
+    }
+
+    /// The latest A2 telemetry snapshot for a device, where a
+    /// read has landed.
+    pub fn telemetry(&self, device_id: &str) -> Option<TelemetrySnapshot> {
+        self.inner.lock().unwrap().telemetry.get(device_id).cloned()
+    }
+
+    /// A2 telemetry read: battery + firmware over the cached
+    /// connection, cadence-throttled unless `force` (the arm
+    /// point). A failed connection or read leaves the previous
+    /// snapshot untouched and unstamped, so a later point retries.
+    /// Telemetry characteristics are only ever read here — this
+    /// provider never writes to the Battery or Device Information
+    /// services.
+    fn refresh_telemetry(&self, inner: &mut BleInner, binding: &BleBinding, force: bool) {
+        let device_id = binding.device_id();
+        let now = self.transport.now_ticks();
+        let due = force
+            || match inner.telemetry.get(&device_id) {
+                None => true,
+                Some(s) => s
+                    .last_read_tick
+                    .is_none_or(|t| now - t >= TELEMETRY_CADENCE_TICKS),
+            };
+        if !due {
+            return;
+        }
+        // Connection discipline: a telemetry read rides a
+        // connection the runtime already holds. It may OPEN one
+        // only for a unit whose frozen profile records telemetry
+        // — a unit enrolled under A2, where telemetry is part of
+        // the enrolled contract. For a pre-A2 profile the read
+        // waits for the first output/stop connection; enumeration
+        // and arm stay scan-only, exactly as the reference
+        // implementation's ground truth records them.
+        let live = inner
+            .conns
+            .get(&device_id)
+            .is_some_and(|conn| conn.connected());
+        if !live && binding.profile.telemetry.is_none() {
+            return;
+        }
+        let address = self
+            .connect_address(inner, binding)
+            .unwrap_or_else(|_| binding.anchor.clone());
+        let rssi = inner.rssi_by_address.get(&address).copied();
+        let conn = match self.connection(inner, binding) {
+            Ok(conn) => conn,
+            Err(_) => return,
+        };
+        let services = conn.discover();
+        let find_char = |service_alias: u32, char_alias: u32| -> Option<String> {
+            services
+                .iter()
+                .filter(|svc| uuid_alias(&svc.uuid) == Some(service_alias))
+                .flat_map(|svc| svc.characteristics.iter())
+                .find(|ch| {
+                    uuid_alias(&ch.uuid) == Some(char_alias)
+                        && ch.properties.iter().any(|p| p == "read")
+                })
+                .map(|ch| ch.uuid.clone())
+        };
+        // The enrolment-recorded battery characteristic wins; a
+        // pre-A2 profile falls back to the standard location.
+        let battery_uuid = binding
+            .profile
+            .telemetry
+            .as_ref()
+            .and_then(|t| t.battery_char.clone())
+            .or_else(|| find_char(0x180F, 0x2A19));
+        let battery = battery_uuid
+            .and_then(|uuid| conn.read(&uuid).ok())
+            .and_then(|bytes| bytes.first().copied());
+        let firmware = find_char(0x180A, 0x2A26)
+            .and_then(|uuid| conn.read(&uuid).ok())
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned());
+        // Drift is a comparison, not a latch: a unit whose live
+        // firmware again matches the enrolled value is the
+        // enrolled unit. Battery and RSSI never drift.
+        let drifted = match (
+            binding
+                .profile
+                .telemetry
+                .as_ref()
+                .and_then(|t| t.firmware.as_ref()),
+            firmware.as_ref(),
+        ) {
+            (Some(enrolled), Some(live)) => enrolled != live,
+            _ => false,
+        };
+        inner.telemetry.insert(
+            device_id,
+            TelemetrySnapshot {
+                battery,
+                firmware,
+                rssi,
+                drifted,
+                last_read_tick: Some(now),
+            },
+        );
+    }
+
+    /// A2 drift fence on the output path: refresh (cadence-
+    /// throttled), then refuse a drifted device's output by name.
+    /// Stop never passes through here — a drifted unit can always
+    /// be stopped.
+    fn guard_drift(&self, binding: &BleBinding) -> Result<(), AcheError> {
+        let mut inner = self.inner.lock().unwrap();
+        self.refresh_telemetry(&mut inner, binding, false);
+        if inner
+            .telemetry
+            .get(&binding.device_id())
+            .is_some_and(|t| t.drifted)
+        {
+            return Err(AcheError::new(
+                ErrorCode::ProviderUnavailable,
+                format!(
+                    "profile_drift_firmware: device {} reports firmware that differs \
+                     from the value recorded in its frozen profile at enrolment; \
+                     output is refused until the unit is re-enrolled \
+                     (feature-adaptation DESIGN.md §2)",
+                    binding.device_id()
+                ),
+            ));
+        }
+        Ok(())
     }
 
     // -- connection management --------------------------------------
@@ -1521,14 +1735,21 @@ impl BleProvider {
 }
 
 /// The unified-model record for one bound device.
-fn unified_device(binding: &BleBinding, scanned_name: Option<String>) -> Device {
+fn unified_device(
+    binding: &BleBinding,
+    scanned_name: Option<String>,
+    telemetry: Option<&TelemetrySnapshot>,
+) -> Device {
     let profile = &binding.profile;
     Device {
         id: binding.device_id(),
         provider: ProviderId::Ble,
         name: scanned_name.unwrap_or_else(|| profile.device_name.clone()),
         kind: Some(PROFILE_FORMAT.to_string()),
-        battery: None,
+        // A2: the unified model's battery field, from the latest
+        // telemetry read; `None` (JSON null) for a unit with no
+        // Battery Service — it enrols and runs normally.
+        battery: telemetry.and_then(|t| t.battery),
         capabilities: profile
             .channels
             .iter()
@@ -1550,6 +1771,19 @@ fn unified_device(binding: &BleBinding, scanned_name: Option<String>) -> Device 
             .collect(),
         capability_source: "enrolled",
         class_marks: Vec::new(),
+        // A2 provider detail: RSSI + observed firmware as
+        // diagnostics (never the unified scale, never gate
+        // input); the drift state rides here by name.
+        diagnostics: telemetry.map(|t| {
+            let mut detail = serde_json::json!({
+                "rssi": t.rssi,
+                "firmware": t.firmware,
+            });
+            if t.drifted {
+                detail["state"] = serde_json::json!("profile_drift_firmware");
+            }
+            detail
+        }),
     }
 }
 
@@ -1604,6 +1838,7 @@ impl DeviceProvider for BleProvider {
                         format!("no binding for {toy}"),
                     )
                 })?;
+                self.guard_drift(binding)?;
                 self.write_level(binding, feature, *strength)
             }
             AllowedOutput::Pattern {
@@ -1618,6 +1853,7 @@ impl DeviceProvider for BleProvider {
                         format!("no binding for {toy}"),
                     )
                 })?;
+                self.guard_drift(binding)?;
                 for (letter, strength) in features.bytes().zip(strengths.iter()) {
                     let feature =
                         crate::decide::pattern_letter_action(letter).ok_or_else(|| {
@@ -2018,5 +2254,371 @@ mod runtime_tests {
             .err()
             .expect("a bad anchor must refuse provider construction");
         assert_eq!(error.code, "config_invalid");
+    }
+}
+
+// --- A2 telemetry gates ------------------------------------------------
+
+#[cfg(test)]
+mod telemetry_tests {
+    use super::*;
+    use crate::ble_enrol::{EnrolmentGate, Wizard};
+    use crate::ble_sim::{
+        AddressKind, BATTERY_LEVEL, DIS_FIRMWARE, LoopbackTransport, NUS_RX, OperatorMode, Persona,
+        Radio, ScriptedOperator, TELEMETRY_CHARS,
+    };
+    use serde_json::json;
+    use std::collections::HashMap;
+    use std::sync::Mutex;
+
+    fn temp_store(tag: &str) -> std::path::PathBuf {
+        let dir = std::env::temp_dir().join(format!("ache-a2-{tag}-{}", std::process::id()));
+        let _ = std::fs::remove_dir_all(&dir);
+        std::fs::create_dir_all(&dir).unwrap();
+        dir
+    }
+
+    /// Enrol a telemetry persona through the production wizard
+    /// and load the frozen profile it wrote.
+    fn enrol_telemetry(
+        battery: u8,
+        drain_every_ticks: i64,
+        firmware: &str,
+        address: &str,
+        tag: &str,
+    ) -> (BleProfile, Arc<Mutex<Radio>>, usize, std::path::PathBuf) {
+        let radio = Arc::new(Mutex::new(Radio::new()));
+        let slot = radio.lock().unwrap().add(
+            Persona::telemetry(battery, drain_every_ticks, firmware),
+            AddressKind::Static,
+            address,
+        );
+        let transport: Arc<dyn BleTransport> = Arc::new(LoopbackTransport::new(radio.clone()));
+        let mut world = HashMap::new();
+        world.insert(address.to_string(), slot);
+        let operator = ScriptedOperator::new(radio.clone(), world, OperatorMode::Truthful)
+            .with_target(address);
+        let store = temp_store(tag);
+        let mut wizard = Wizard::new(
+            transport,
+            EnrolmentGate::new(),
+            Box::new(operator),
+            &store,
+            Vec::new(),
+        );
+        let record = wizard.run();
+        assert_eq!(
+            record["outcome"]["ok"],
+            json!(true),
+            "the telemetry persona must enrol: {record}"
+        );
+        let files: Vec<_> = std::fs::read_dir(&store)
+            .unwrap()
+            .filter_map(|e| e.ok())
+            .filter(|e| e.path().extension().is_some_and(|x| x == "json"))
+            .collect();
+        assert_eq!(files.len(), 1, "exactly one frozen profile");
+        let text = std::fs::read_to_string(files[0].path()).unwrap();
+        let profile = BleProfile::load(&text).unwrap();
+        (profile, radio, slot, store)
+    }
+
+    fn provider_for(
+        profile: BleProfile,
+        anchor: &str,
+        radio: Arc<Mutex<Radio>>,
+    ) -> (BleProvider, BleBinding) {
+        let binding = BleBinding::resolve(profile, anchor, Vec::new()).unwrap();
+        let transport: Arc<dyn BleTransport> = Arc::new(LoopbackTransport::new(radio));
+        (BleProvider::new(transport, vec![binding.clone()]), binding)
+    }
+
+    fn function_plan(device_id: &str, strength: i64) -> AllowedOutput {
+        AllowedOutput::Function {
+            feature: "Vibrate".to_string(),
+            strength,
+            time_ms: 1000,
+            toy: device_id.to_string(),
+            clamped: false,
+        }
+    }
+
+    /// Ground-truth telemetry reads of one characteristic.
+    fn telemetry_reads(persona: &Persona, char_uuid: &str) -> usize {
+        persona
+            .log
+            .records()
+            .iter()
+            .filter(|r| {
+                r["kind"] == json!("event")
+                    && r["name"] == json!("telemetry-read")
+                    && r["detail"]["char"] == json!(char_uuid)
+            })
+            .count()
+    }
+
+    /// PLAN.md A2 gate 4 (no-write proof), asserted over one
+    /// persona's whole ground-truth log: zero writes to any
+    /// Battery / Device Information characteristic, ever.
+    fn assert_no_telemetry_writes(persona: &Persona) {
+        let bad: Vec<&Value> = persona
+            .log
+            .writes()
+            .into_iter()
+            .filter(|w| TELEMETRY_CHARS.iter().any(|c| w["char"] == json!(c)))
+            .collect();
+        assert!(
+            bad.is_empty(),
+            "telemetry characteristics must never be written: {bad:?}"
+        );
+    }
+
+    fn device_of(provider: &BleProvider, id: &str) -> Device {
+        provider
+            .enumerate()
+            .unwrap()
+            .into_iter()
+            .find(|d| d.id == id)
+            .expect("the bound device enumerates")
+    }
+
+    /// PLAN.md A2 gate 1: battery readback matches persona ground
+    /// truth at three scripted levels (counted mechanically
+    /// against the persona's own battery state).
+    #[test]
+    fn battery_readback_matches_ground_truth_at_three_scripted_levels() {
+        for (tag, level) in [("lvl87", 87u8), ("lvl41", 41), ("lvl100", 100)] {
+            let address = "C0:00:00:00:00:51";
+            let (profile, radio, slot, _store) = enrol_telemetry(level, 0, "1.4.2", address, tag);
+            // The enrolment recorded the telemetry observation in
+            // the frozen profile.
+            let telemetry = profile.telemetry.clone().expect("telemetry recorded");
+            assert_eq!(telemetry.battery_char.as_deref(), Some(BATTERY_LEVEL));
+            assert_eq!(telemetry.firmware.as_deref(), Some("1.4.2"));
+            let (provider, binding) = provider_for(profile, address, radio.clone());
+            let id = binding.device_id();
+            let device = device_of(&provider, &id);
+            assert_eq!(device.battery, Some(level), "readback at scripted {level}");
+            let ground = radio.lock().unwrap().persona(slot).battery_level();
+            assert_eq!(ground, Some(level), "persona ground truth at {level}");
+            assert_eq!(device.battery, ground, "readback == ground truth");
+            let json = device.to_json();
+            assert_eq!(json["diagnostics"]["firmware"], json!("1.4.2"));
+            assert_eq!(json["diagnostics"]["rssi"], json!(-50));
+            assert!(json["diagnostics"].get("state").is_none());
+            let persona = radio.lock().unwrap();
+            assert_no_telemetry_writes(persona.persona(slot));
+        }
+    }
+
+    /// PLAN.md A2 gate 1, the draining control: the draining
+    /// script's level change is observed in the unified record
+    /// within one cadence window — and not before it (the cache
+    /// is honestly stale inside the window).
+    #[test]
+    fn draining_level_change_is_observed_within_one_cadence_window() {
+        let address = "C0:00:00:00:00:52";
+        let (profile, radio, slot, _store) = enrol_telemetry(87, 5, "1.4.2", address, "drain");
+        let (provider, binding) = provider_for(profile, address, radio.clone());
+        let id = binding.device_id();
+        let before = radio.lock().unwrap().persona(slot).battery_level().unwrap();
+        assert_eq!(device_of(&provider, &id).battery, Some(before));
+        // Emit for exactly 10 ticks at a 5-tick drain interval:
+        // ground truth drops by exactly 2.
+        provider.execute(&function_plan(&id, 10)).unwrap();
+        radio.lock().unwrap().tick(10);
+        let drained = radio.lock().unwrap().persona(slot).battery_level().unwrap();
+        assert_eq!(drained, before - 2, "the drain script ran as scripted");
+        assert!(provider.stop_device(&id).confirmed);
+        // Inside the cadence window the record still shows the
+        // pre-drain read (no unsanctioned poll happened).
+        assert_eq!(device_of(&provider, &id).battery, Some(before));
+        // One cadence window later the change is observed.
+        radio.lock().unwrap().tick(TELEMETRY_CADENCE_TICKS);
+        assert_eq!(device_of(&provider, &id).battery, Some(drained));
+        let persona = radio.lock().unwrap();
+        assert_no_telemetry_writes(persona.persona(slot));
+    }
+
+    /// PLAN.md A2 gate 1, second half: a persona with no Battery
+    /// Service enumerates with `battery: null` and enrols (and
+    /// arms) normally.
+    #[test]
+    fn no_battery_persona_enumerates_null_and_arms_normally() {
+        let path =
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/ble/t2/uart-ascii-1.json");
+        let profile = BleProfile::load(&std::fs::read_to_string(path).unwrap()).unwrap();
+        assert!(profile.telemetry.is_none(), "pre-A2 profile, no telemetry");
+        let radio = Arc::new(Mutex::new(Radio::new()));
+        let slot = radio.lock().unwrap().add(
+            Persona::uart_ascii(),
+            AddressKind::Static,
+            "C0:00:00:00:00:01",
+        );
+        let (provider, binding) = provider_for(profile, "C0:00:00:00:00:01", radio.clone());
+        let id = binding.device_id();
+        let device = device_of(&provider, &id);
+        assert_eq!(device.battery, None, "no Battery Service: battery is null");
+        assert_eq!(device.to_json()["battery"], Value::Null);
+        assert!(
+            device.to_json().get("diagnostics").is_none(),
+            "no telemetry read landed, so no diagnostics are claimed"
+        );
+        let ctx = provider.arm_context(Some(&id));
+        assert_eq!(ctx.target, Some(TargetArm::Enrolable(true)));
+        assert!(ctx.drifted.is_empty());
+        let persona = radio.lock().unwrap();
+        assert_no_telemetry_writes(persona.persona(slot));
+    }
+
+    /// PLAN.md A2 gate 2: the drift variant, bound to its
+    /// pre-drift profile, refuses output with
+    /// `profile_drift_firmware` at arm and at execute, while
+    /// telemetry (battery) still reads. Control: the undrifted
+    /// persona arms and executes.
+    #[test]
+    fn firmware_drift_refuses_output_by_name_while_battery_still_reads() {
+        let address = "C0:00:00:00:00:53";
+        let (profile, _radio, _slot, _store) =
+            enrol_telemetry(87, 0, "1.4.2", address, "drift-enrol");
+
+        // The drifted unit: same profile, firmware now 9.9.9.
+        let drift_radio = Arc::new(Mutex::new(Radio::new()));
+        let drift_slot = drift_radio.lock().unwrap().add(
+            Persona::telemetry(87, 0, "9.9.9"),
+            AddressKind::Static,
+            address,
+        );
+        let (provider, binding) = provider_for(profile.clone(), address, drift_radio.clone());
+        let id = binding.device_id();
+        let ctx = provider.arm_context(Some(&id));
+        assert_eq!(
+            ctx.drifted,
+            vec![id.clone()],
+            "the drift is named in the arm context"
+        );
+        let mut gate = EnrolmentGate::new();
+        let refused = gate.arm(Some(&id), &ctx);
+        assert_eq!(refused["ok"], json!(false));
+        assert_eq!(
+            refused["error"]["code"],
+            json!("profile_drift_firmware"),
+            "arm refuses by name: {refused}"
+        );
+        let error = provider.execute(&function_plan(&id, 5)).unwrap_err();
+        assert!(
+            error.message.contains("profile_drift_firmware"),
+            "execute refuses by name: {}",
+            error.message
+        );
+        // Telemetry still reads while output is refused.
+        let device = device_of(&provider, &id);
+        assert_eq!(
+            device.battery,
+            Some(87),
+            "battery still reads on a drifted unit"
+        );
+        assert_eq!(
+            device.to_json()["diagnostics"]["state"],
+            json!("profile_drift_firmware")
+        );
+        assert_eq!(device.to_json()["diagnostics"]["firmware"], json!("9.9.9"));
+        {
+            let radio = drift_radio.lock().unwrap();
+            let persona = radio.persona(drift_slot);
+            assert_eq!(
+                persona.level("vibrate"),
+                0,
+                "no output reached the drifted unit"
+            );
+            assert_no_telemetry_writes(persona);
+        }
+
+        // Control: the undrifted unit arms and executes.
+        let ok_radio = Arc::new(Mutex::new(Radio::new()));
+        let ok_slot = ok_radio.lock().unwrap().add(
+            Persona::telemetry(87, 0, "1.4.2"),
+            AddressKind::Static,
+            address,
+        );
+        let (provider, binding) = provider_for(profile, address, ok_radio.clone());
+        let id = binding.device_id();
+        let ctx = provider.arm_context(Some(&id));
+        assert!(ctx.drifted.is_empty(), "matching firmware never drifts");
+        let mut gate = EnrolmentGate::new();
+        assert_eq!(gate.arm(Some(&id), &ctx)["ok"], json!(true));
+        provider.execute(&function_plan(&id, 5)).unwrap();
+        {
+            let radio = ok_radio.lock().unwrap();
+            let persona = radio.persona(ok_slot);
+            assert_eq!(persona.level("vibrate"), 5, "the control executes");
+            assert_no_telemetry_writes(persona);
+        }
+        assert!(provider.stop_device(&id).confirmed);
+    }
+
+    /// PLAN.md A2 gate 3: the cadence bound. Across a driven
+    /// session, battery reads never exceed the design cadence,
+    /// while every control write lands (write count matches the
+    /// driving script's count exactly).
+    #[test]
+    fn cadence_bounds_session_reads_while_control_writes_are_unstarved() {
+        let address = "C0:00:00:00:00:54";
+        let (profile, radio, slot, _store) = enrol_telemetry(90, 0, "1.4.2", address, "cadence");
+        let (provider, binding) = provider_for(profile, address, radio.clone());
+        let id = binding.device_id();
+        // Sanctioned read points: enumeration, then arm (forced).
+        let _ = provider.enumerate().unwrap();
+        let _ = provider.arm_context(Some(&id));
+        let (reads_before, writes_before) = {
+            let radio = radio.lock().unwrap();
+            let persona = radio.persona(slot);
+            (
+                telemetry_reads(persona, BATTERY_LEVEL),
+                persona
+                    .log
+                    .writes()
+                    .iter()
+                    .filter(|w| w["char"] == json!(NUS_RX))
+                    .count(),
+            )
+        };
+        // Drive: 10 executions, 10 ticks apart (100 ticks of
+        // session). The cadence permits a refresh at ticks 30,
+        // 60, 90 — exactly 3 in-session battery reads.
+        for i in 0..10 {
+            provider
+                .execute(&function_plan(&id, if i % 2 == 0 { 5 } else { 6 }))
+                .unwrap();
+            radio.lock().unwrap().tick(10);
+        }
+        let radio = radio.lock().unwrap();
+        let persona = radio.persona(slot);
+        let reads_after = telemetry_reads(persona, BATTERY_LEVEL);
+        assert_eq!(
+            reads_after - reads_before,
+            3,
+            "in-session battery reads are cadence-bound (30/60/90 ticks)"
+        );
+        // Firmware reads ride the same refreshes, never more.
+        assert_eq!(
+            telemetry_reads(persona, DIS_FIRMWARE),
+            telemetry_reads(persona, BATTERY_LEVEL),
+            "firmware is read on the same cadence, never more often"
+        );
+        let writes_after = persona
+            .log
+            .writes()
+            .iter()
+            .filter(|w| w["char"] == json!(NUS_RX))
+            .count();
+        assert_eq!(
+            writes_after - writes_before,
+            10,
+            "every control write landed: telemetry never starves control"
+        );
+        assert_no_telemetry_writes(persona);
+        drop(radio);
+        assert!(provider.stop_device(&id).confirmed);
     }
 }

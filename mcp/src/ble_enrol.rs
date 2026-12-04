@@ -97,6 +97,66 @@ pub fn uuid_alias(uuid: &str) -> Option<u32> {
     }
 }
 
+/// A2 enrolment telemetry: read the standard Battery Level
+/// (0x2A19 in 0x180F) and Device Information characteristics
+/// (0x180A: manufacturer 0x2A29, model 0x2A24, firmware revision
+/// 0x2A26) where the unit carries them. Returns the observed-
+/// metadata object when either service is present, `None` when
+/// neither is (the unit enrols without telemetry, unchanged).
+/// These characteristics are never written, here or anywhere.
+fn read_telemetry(conn: &mut dyn BleConnection, services: &[ServiceInfo]) -> Option<Value> {
+    let find_char = |service_alias: u32, char_alias: u32| -> Option<String> {
+        services
+            .iter()
+            .filter(|svc| uuid_alias(&svc.uuid) == Some(service_alias))
+            .flat_map(|svc| svc.characteristics.iter())
+            .find(|ch| {
+                uuid_alias(&ch.uuid) == Some(char_alias)
+                    && ch.properties.iter().any(|p| p == "read")
+            })
+            .map(|ch| ch.uuid.clone())
+    };
+    let read_string = |conn: &mut dyn BleConnection, uuid: &str| -> Option<String> {
+        conn.read(uuid)
+            .ok()
+            .map(|bytes| String::from_utf8_lossy(&bytes).into_owned())
+    };
+    let battery_char = find_char(0x180F, 0x2A19);
+    let dis_present = services
+        .iter()
+        .any(|svc| uuid_alias(&svc.uuid) == Some(0x180A));
+    if battery_char.is_none() && !dis_present {
+        return None;
+    }
+    let battery = match &battery_char {
+        Some(uuid) => json!({
+            "present": true,
+            "char_uuid": uuid,
+            "level": conn.read(uuid).ok().and_then(|b| b.first().copied()),
+        }),
+        None => json!({"present": false}),
+    };
+    let device_information = if dis_present {
+        let mut field = |alias: u32| -> Value {
+            find_char(0x180A, alias)
+                .and_then(|uuid| read_string(conn, &uuid))
+                .map_or(Value::Null, Value::String)
+        };
+        json!({
+            "present": true,
+            "manufacturer": field(0x2A29),
+            "model": field(0x2A24),
+            "firmware": field(0x2A26),
+        })
+    } else {
+        json!({"present": false})
+    };
+    Some(json!({
+        "battery": battery,
+        "device_information": device_information,
+    }))
+}
+
 fn is_excluded_service(uuid: &str) -> bool {
     if EXCLUDED_UUIDS.contains(&uuid.to_lowercase().as_str()) {
         return true;
@@ -473,6 +533,24 @@ impl EnrolmentGate {
                  never does — the operator picks the unit first (DESIGN.md §4)",
             );
         }
+        // A2 drift (feature-adaptation DESIGN.md §2): a unit whose
+        // live firmware differs from the value its frozen profile
+        // recorded at enrolment refuses arm by name until it is
+        // re-enrolled. Battery and RSSI never drift-refuse; only
+        // output on the drifted unit is fenced (the provider also
+        // refuses it at execute).
+        if let Some(target) = target
+            && ctx.drifted.iter().any(|d| d == target)
+        {
+            return err(
+                "profile_drift_firmware",
+                format!(
+                    "device {target} reports firmware that differs from the value \
+                     recorded in its frozen profile at enrolment; output is refused \
+                     until the unit is re-enrolled (feature-adaptation DESIGN.md §2)"
+                ),
+            );
+        }
         match (target, &ctx.target) {
             (Some(target), Some(TargetArm::Missing)) => {
                 return err("device_not_found", format!("no bound device '{target}'"));
@@ -764,7 +842,17 @@ impl Wizard {
             }
         }
         let services = conn.discover();
+        // A2 telemetry (feature-adaptation DESIGN.md §2): at
+        // enrolment's GATT enumeration the Battery Service and
+        // Device Information Service are READ — never written —
+        // and recorded in the profile as observed metadata. Units
+        // without either service record nothing, so their frozen
+        // profiles stay byte-identical to the pre-A2 form.
+        let telemetry = read_telemetry(&mut *conn, &services);
         self.conn = Some(conn);
+        if let Some(telemetry) = telemetry {
+            self.record["telemetry"] = telemetry;
+        }
         self.record["enumeration"] = Value::Array(
             services
                 .iter()
@@ -1520,6 +1608,9 @@ impl Wizard {
             "identity": {"anchor": anchor, "anchor_kind": anchor_kind},
             "profile_id": profile_id,
         });
+        if let Some(telemetry) = self.record.get("telemetry") {
+            doc["telemetry"] = telemetry.clone();
+        }
         let hash = freeze_hash(&doc);
         doc["freeze_sha256"] = json!(hash);
         std::fs::create_dir_all(&self.store).expect("the profile store is creatable");
@@ -1929,6 +2020,7 @@ mod tests {
                         ambiguous: Vec::new(),
                         any_enrolable: false,
                         target: None,
+                        drifted: Vec::new(),
                     };
                     let arm = wizard.gate.arm(None, &ctx);
                     let game = wizard.gate.game_event();

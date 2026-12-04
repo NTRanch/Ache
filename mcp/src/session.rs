@@ -102,6 +102,12 @@ pub struct Library {
     pub packs: BTreeMap<String, Pack>,
     pub automations: BTreeMap<String, Automation>,
     pub sessions: BTreeMap<String, Value>,
+    /// A3 freeze binding (feature-adaptation DESIGN.md §3): the
+    /// compiled hash each stored session carried at load time. A
+    /// run recompiles against the live library and refuses on
+    /// mismatch — a run binds the load-time freeze, never a
+    /// silently drifted member.
+    pub session_hashes: BTreeMap<String, String>,
 }
 
 /// The estate seed library (library/seeds.json): estate-authored specs

@@ -104,6 +104,14 @@ pub trait BleTransport: Send + Sync {
     /// (the loopback radio). Real stacks run on wall time; the
     /// default is a no-op.
     fn tick(&self, _ticks: i64) {}
+    /// The transport's logical clock, in ticks, for cadence-bound
+    /// work (A2 telemetry: DESIGN.md §2's 30 s poll cadence is 30
+    /// ticks on the loopback clock). The default has no clock: 0
+    /// forever, so cadence-gated reads happen at the sanctioned
+    /// points only (enumeration, arm) and never expire mid-session.
+    fn now_ticks(&self) -> i64 {
+        0
+    }
 }
 
 /// The real-BLE backend's posture in this build: the adapter check

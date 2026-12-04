@@ -258,6 +258,12 @@ pub struct Device {
     /// devices; emitted in `to_json` only when non-empty, so other
     /// providers' device JSON is byte-unchanged.
     pub class_marks: Vec<Value>,
+    /// Provider-detail diagnostics (A2 telemetry: RSSI, observed
+    /// firmware, drift state) — advisory data, never a capability
+    /// and never gate input. Emitted in `to_json` only when
+    /// present, so providers without diagnostics keep byte-identical
+    /// device JSON (the class_marks pattern).
+    pub diagnostics: Option<Value>,
 }
 
 impl Device {
@@ -275,6 +281,9 @@ impl Device {
         });
         if !self.class_marks.is_empty() {
             value["class_marks"] = Value::Array(self.class_marks.clone());
+        }
+        if let Some(diagnostics) = &self.diagnostics {
+            value["diagnostics"] = diagnostics.clone();
         }
         value
     }
@@ -479,6 +488,7 @@ fn toy_to_device(toy: &Toy) -> Device {
         capabilities,
         capability_source,
         class_marks: Vec::new(),
+        diagnostics: None,
     }
 }
 
@@ -658,6 +668,7 @@ impl FakeButtplug {
                 capabilities: vec![capability("Vibrate", "Vibrate")],
                 capability_source: "fixture",
                 class_marks: Vec::new(),
+                diagnostics: None,
             },
             Device {
                 id: "buttplug:1".to_string(),
@@ -671,6 +682,7 @@ impl FakeButtplug {
                 ],
                 capability_source: "fixture",
                 class_marks: Vec::new(),
+                diagnostics: None,
             },
         ]
     }
@@ -1090,6 +1102,7 @@ mod for_her_tests {
             capabilities,
             capability_source: "reported",
             class_marks: Vec::new(),
+            diagnostics: None,
         }
     }
     fn fredorch() -> Device {
