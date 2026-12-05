@@ -1450,7 +1450,7 @@ mod tests {
         // ruling (a): no other panel carries Arm/Disarm
         for hex in [HEX_DEVICES, HEX_PATTERNS, HEX_STOP, HEX_POWER, HEX_PAIRING] {
             for armed in [None, Some(false), Some(true)] {
-                for (label, _) in panel_actions(hex, armed) {
+                for (label, _) in panel_actions(hex, armed, false) {
                     assert!(
                         !label.contains("Arm") && !label.contains("Disarm"),
                         "{hex}: {label}"
@@ -1458,7 +1458,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(panel_actions(HEX_PATTERNS, None).len(), 5);
+        assert_eq!(panel_actions(HEX_PATTERNS, None, false).len(), 5);
     }
 
     #[test]
@@ -1493,7 +1493,7 @@ mod tests {
         let t = fmt_qr(&json!({"qr": {}}));
         assert!(t.contains("carried no QR code") && !t.contains("Code:"));
         assert_eq!(
-            panel_actions(HEX_PAIRING, Some(true)),
+            panel_actions(HEX_PAIRING, Some(true), false),
             vec![("Request QR code", false)]
         );
     }
