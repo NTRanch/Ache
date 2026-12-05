@@ -1,0 +1,8 @@
+[package]
+name = "ache-dialogue-source"
+version = "0.1.0"
+edition = "2021"
+description = "Dialogue/stage event satellite for ache: turn-loop moments in, ache.game/v1 events out (Riko->Ache adaptation T2/P2)"
+license = "Apache-2.0"
+
+[dependencies]

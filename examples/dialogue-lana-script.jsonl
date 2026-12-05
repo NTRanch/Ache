@@ -1,0 +1,6 @@
+{"at_ms": 100, "moment": "stage_transition", "stage": "warming"}
+{"at_ms": 400, "moment": "user_spoke"}
+{"at_ms": 900, "moment": "reply_delivered"}
+{"at_ms": 1500, "moment": "stage_transition", "stage": "aroused"}
+{"at_ms": 2100, "moment": "reply_delivered"}
+{"at_ms": 2600, "moment": "stage_transition", "stage": "afterglow"}
