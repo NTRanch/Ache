@@ -1,0 +1,72 @@
+# ache-voice-envelope.toml — example ache config for the P1
+# voice-envelope rumble bridge (the `voice-envelope/` satellite).
+#
+# By-hand surface: copy this file, adjust the socket path and the
+# device ids to your own setup, start ache with
+# ACHE_MCP_CONFIG pointing here, arm the master, then run the
+# bridge on a TTS WAV:
+#
+#   ache-voice-envelope --wav clip.wav --source riko-voice \
+#       --socket /run/user/1000/ache-rumble.sock
+#
+# Everything else in this file is the documented default posture
+# (mock transport, no real target); only the [rumble] section is
+# the example's substance.
+
+# Mock fixture toys; no real target is contacted under this file.
+transport = "mock"
+intensity_ceiling = 20
+watchdog_secs = 5
+
+[rumble]
+# The ache.rumble/v1 input runs. Even on, nothing reaches a
+# device unless the master toggle is explicitly armed.
+enabled = true
+
+# The router's emission tick, 100..=1000 milliseconds. This is
+# the SERVER's tick; the bridge's own stream rate (>= 60 Hz) is
+# independent of it and is not set here.
+tick_ms = 100
+
+# Absolute path of the live input Unix socket the bridge
+# connects to. Adjust to your runtime directory.
+socket = "/run/user/1000/ache-rumble.sock"
+
+# The envelope source, pre-registered. The bridge cannot
+# register itself; a source id absent from this table is refused
+# by name (unregistered_source).
+[[rumble.source]]
+# Must match the bridge's --source value, letter for letter.
+id = "riko-voice"
+# Gain is config's, not the bridge's: 100 = the envelope as
+# computed. Raise it and loud passages will be refused
+# (over_ceiling), never clamped.
+gain_percent = 100
+# The highest envelope value this source may send. The envelope
+# is auto-normalized to 0..=1, so 100 admits the full voice
+# range; a lower ceiling makes ache refuse loud passages by
+# name — that refusal is the planted over-ceiling control in
+# the T1 gate record.
+ceiling_percent = 100
+
+# Mappings: which motor drives which device. A mapping the
+# operator did not declare does not fire. Device ids below are
+# the mock/Buttplug fixture ids used by ache's own rumble tests;
+# replace them with the unified ids `ache_devices` reports in a
+# real setup.
+[[rumble.map]]
+source = "riko-voice"
+# "heavy" (low-frequency motor): the speech envelope's body.
+motor = "heavy"
+device = "buttplug:1"
+function = "Vibrate"
+max_strength = 20
+
+[[rumble.map]]
+source = "riko-voice"
+# "light" (high-frequency motor): the same envelope, capped
+# lower — the operator's voicing choice, declared here only.
+motor = "light"
+device = "buttplug:0"
+function = "Vibrate"
+max_strength = 10

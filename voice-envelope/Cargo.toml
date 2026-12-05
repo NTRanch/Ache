@@ -1,0 +1,9 @@
+[package]
+name = "ache-voice-envelope"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Satellite bridge: TTS WAV speech-amplitude envelope streamed as a pre-registered ache.rumble/v1 source (P1 of the Riko->Ache adaptation; mechanism adapted from Project Riko, MIT, (c) 2025 Rayen Feng, credited as behaviour specification)"
+
+[dependencies]
+# std only, by design: the conditioner is pure over audio + stream clock.
