@@ -1182,8 +1182,12 @@ impl Server {
         function: Option<&str>,
     ) -> Result<Value, AcheError> {
         let refuse = |m: &str| Err(AcheError::new(ErrorCode::RequestInvalid, m.to_string()));
-        if (id.is_some() || function.is_some()) && kind != "funscript" {
-            return refuse("`id` and `function` apply to kind funscript only");
+        if (id.is_some() || function.is_some())
+            && !matches!(kind, "funscript" | "lovense-pattern" | "lovense-pattern-v2")
+        {
+            return refuse(
+                "`id` and `function` apply to kinds funscript, lovense-pattern, and lovense-pattern-v2 only",
+            );
         }
         let mut library = self.library.lock().unwrap();
         let full = |n: usize| n >= LIBRARY_ENTRIES_MAX;
@@ -1237,6 +1241,96 @@ impl Server {
                 let function = Function::parse(function)?;
                 pattern_entry(&mut library, crate::funscript::import(id, function, spec)?)
             }
+            "lovense-pattern" => {
+                let Some(id) = id else {
+                    return refuse("kind lovense-pattern needs `id`");
+                };
+                let patterns = crate::preset::import_v1(id, spec)?;
+                let mut entries = Vec::new();
+                for pattern in patterns {
+                    entries.push(pattern_entry(&mut library, pattern)?);
+                }
+                Ok(json!({"kind": "lovense-pattern", "patterns": entries}))
+            }
+            "lovense-pattern-v2" => {
+                let (Some(id), Some(function)) = (id, function) else {
+                    return refuse("kind lovense-pattern-v2 needs `id` and `function`");
+                };
+                let function = Function::parse(function)?;
+                pattern_entry(&mut library, crate::preset::import_v2(id, function, spec)?)
+            }
+            "lovense-preset-library" => {
+                let import = crate::preset::import_library(spec)?;
+                // A program request is compiled whole against a
+                // staged library and the devices present now, and
+                // committed only if every part validates — the load
+                // is atomic, like every other kind.
+                let program = match &import.program {
+                    Some(request) => {
+                        let bound = crate::preset::compile_program(
+                            &import,
+                            &request.id,
+                            request.duration_ms,
+                            &request.assignments,
+                            &request.muted_devices,
+                        )?;
+                        let automation = Automation::from_json(&bound.automation)?;
+                        let mut staged = Library {
+                            patterns: library.patterns.clone(),
+                            packs: library.packs.clone(),
+                            automations: library.automations.clone(),
+                            sessions: library.sessions.clone(),
+                            session_hashes: library.session_hashes.clone(),
+                        };
+                        for pattern in &import.patterns {
+                            staged
+                                .patterns
+                                .insert(pattern.id().to_string(), pattern.clone());
+                        }
+                        staged
+                            .automations
+                            .insert(automation.id().to_string(), automation.clone());
+                        drop(library);
+                        let devices = self.all_devices();
+                        let compiled = CompiledSession::compile(&bound.session, &staged, &devices)?;
+                        Some((bound, automation, compiled))
+                    }
+                    None => None,
+                };
+                let mut library = self.library.lock().unwrap();
+                let mut entries = Vec::new();
+                for pattern in import.patterns {
+                    entries.push(pattern_entry(&mut library, pattern)?);
+                }
+                let mut result = json!({"kind": "lovense-preset-library", "patterns": entries,
+                    "bindings": import.bindings.iter().map(|b| {
+                        json!({"key": b.key, "pattern": b.pattern})
+                    }).collect::<Vec<_>>(),
+                    "muted_toys": import.muted_toys});
+                if let Some((bound, automation, compiled)) = program {
+                    let automation_id = automation.id().to_string();
+                    if full(library.automations.len())
+                        && !library.automations.contains_key(&automation_id)
+                    {
+                        return refuse("the automation library is full");
+                    }
+                    if full(library.sessions.len()) && !library.sessions.contains_key(&compiled.id)
+                    {
+                        return refuse("the session library is full");
+                    }
+                    library
+                        .automations
+                        .insert(automation_id.clone(), automation);
+                    library.sessions.insert(compiled.id.clone(), bound.session);
+                    library
+                        .session_hashes
+                        .insert(compiled.id.clone(), compiled.hash.clone());
+                    result["program"] = json!({"automation": automation_id,
+                        "session": compiled.id, "hash": compiled.hash,
+                        "skipped_muted": bound.skipped_muted});
+                }
+                Ok(result)
+            }
             "pack" => {
                 let pack = crate::funscript::import_pack(spec)?;
                 if full(library.packs.len()) && !library.packs.contains_key(&pack.id) {
@@ -1281,7 +1375,7 @@ impl Server {
             other => Err(AcheError::new(
                 ErrorCode::RequestInvalid,
                 format!(
-                    "kind {other:?} must be pattern, funscript, pack, depth, automation, or session"
+                    "kind {other:?} must be pattern, funscript, pack, depth, automation, session, lovense-pattern, lovense-pattern-v2, or lovense-preset-library"
                 ),
             )),
         }
@@ -2232,16 +2326,22 @@ pub(crate) fn tool_list() -> Value {
             pattern), automation (ache.automation/v1: closed triggers/actions, bounded \
             jobs and queues, typed clamped variables, a mandatory stop button), or \
             session (ache.session/v1: device/function/source bindings, checked against \
-            the devices present now). Any rule violation refuses the whole spec. Causes \
+            the devices present now), lovense-pattern (a Lovense V1 preset document: \
+            strengths stepped at interval_ms, imported to ache.pattern/v1, one pattern \
+            per function, with `id`), lovense-pattern-v2 (a Lovense V2 preset document: \
+            timestamped steps, imported to ache.pattern/v1, with `id` and `function`), \
+            or lovense-preset-library (a Lovense preset library: custom presets imported \
+            as patterns, dialogue-key bindings and the muted-toy store returned as data). \
+            Any rule violation refuses the whole spec. Causes \
             no output; safe while disarmed.",
         "inputSchema": {"type": "object", "additionalProperties": false, "required": ["kind", "spec"],
             "properties": {
-                "kind": {"type": "string", "enum": ["pattern", "funscript", "pack", "depth", "automation", "session"]},
+                "kind": {"type": "string", "enum": ["pattern", "funscript", "pack", "depth", "automation", "session", "lovense-pattern", "lovense-pattern-v2", "lovense-preset-library"]},
                 "spec": {"type": "object", "description": "The spec document."},
-                "id": {"type": "string", "description": "funscript only: the pattern id to create."},
+                "id": {"type": "string", "description": "funscript, lovense-pattern and lovense-pattern-v2 only: the pattern id to create."},
                 "function": {"type": "string",
                     "enum": Function::ALL.iter().map(|f| f.as_str()).collect::<Vec<_>>(),
-                    "description": "funscript only: the function the pattern drives."}
+                    "description": "funscript and lovense-pattern-v2 only: the function the pattern drives."}
             }},
         "annotations": {"title": "Load program spec", "readOnlyHint": false,
             "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
