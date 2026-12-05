@@ -1,0 +1,11 @@
+[package]
+name = "ache-performance"
+version = "0.1.0"
+edition = "2021"
+license = "Apache-2.0"
+description = "Satellite: half-duplex performance handshake + shared voice-envelope fan-out for ache's desktop companion (P3 of the Riko->Ache adaptation; handshake discipline adapted from Project Riko, MIT, (c) 2025 Rayen Feng, credited as behaviour specification)"
+
+[dependencies]
+# The T1 conditioner is the single envelope implementation in this
+# programme: P3 consumes it, it does not reimplement it.
+ache-voice-envelope = { path = "../voice-envelope" }

@@ -17,5 +17,19 @@ links no ache code and routes around nothing in ache's safety model.
   from the server's own `lovense_status`, or says nothing is live.
 
 Run: `cargo run` (env `ACHE_SERVER`, `ACHE_COMPANION_ASSETS`).
+
+Performance surface (T3): env `ACHE_COMPANION_CLIP` (a WAV path)
+adds a "Play voice clip" action to the Status panel. Playing a
+clip runs the half-duplex performance handshake (`ache-performance`
+crate): input is held visibly while the clip performs, the mouth
+channel (a bar under her figure — the strips carry no mouth
+parameter) and the P1 rumble source stream (env
+`ACHE_RUMBLE_SOCKET`, if set) are driven by the one envelope the
+T1 conditioner computes from the WAV, completion is acknowledged
+when playback ends, and a bounded timeout (duration + 1 s)
+releases the turn if it never is. STOP is never held: it cancels
+the performance on the click. Gate control:
+`ACHE_COMPANION_WITHHOLD_ACK=1` withholds the completion
+acknowledgement so the timeout path can be exercised.
 Tests: `cargo test` — includes live calls against the real ache binary
 and the unreachable-server control.
