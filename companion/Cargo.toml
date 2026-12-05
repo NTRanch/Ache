@@ -13,6 +13,11 @@ edition = "2021"
 [dependencies]
 slint = "=1.19.1"
 serde_json = "1"
+# T3 (P3 performance surface): the programme's own satellite crates —
+# the half-duplex performance handshake and, through it, the T1 voice
+# envelope conditioner. Neither is ache server code; the companion
+# still reaches devices only through the MCP tool surface.
+ache-performance = { path = "../performance" }
 smithay-client-toolkit = { version = "=0.20.0", default-features = false }
 wayland-client = "0.31"
 libc = "0.2"

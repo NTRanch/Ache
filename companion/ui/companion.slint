@@ -88,6 +88,13 @@ export component AppWindow inherits Window {
     in property <[PanelAction]> panel-actions: [];
     in property <string> footer: "";
     in property <string> status-line: "";
+    // T3 performance surface: the mouth channel (envelope value,
+    // driven from Rust each tick while a clip performs), and the
+    // visible input hold. The strips carry no mouth parameter;
+    // this bar is the surface's mouth channel, named as such.
+    in property <float> mouth: 0;
+    in property <bool> performing: false;
+    in property <bool> input-held: false;
 
     callback hex-clicked(int);
     callback hex-hover(int, bool);
@@ -149,6 +156,35 @@ export component AppWindow inherits Window {
                 changed mouse-x => { root.pointer-x(figure.x + self.mouse-x); }
                 clicked => { root.figure-clicked(); }
             }
+        }
+
+        // mouth channel: envelope-driven bar under the figure,
+        // visible only while a clip performs (T3)
+        Rectangle {
+            x: 545px;
+            y: 640px;
+            width: 250px;
+            height: 6px;
+            border-radius: 3px;
+            background: #262b3d;
+            visible: root.performing;
+            Rectangle {
+                x: 0px;
+                y: 0px;
+                width: 250px * root.mouth;
+                height: 6px;
+                border-radius: 3px;
+                background: #cbb6ff;
+            }
+        }
+        if root.input-held: Text {
+            x: 520px;
+            y: 622px;
+            width: 300px;
+            text: "performing — input held";
+            color: #cbb6ff;
+            font-size: 10.5px;
+            horizontal-alignment: center;
         }
 
         // status pill under the figure

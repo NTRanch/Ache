@@ -8,6 +8,19 @@
 //! master switch, ceiling refusal, watchdog and synchronous stop apply
 //! unchanged — this crate links no ache code and can route around nothing.
 //!
+//! Performance surface (T3, P3 of the Riko->Ache adaptation): the
+//! Status panel can play a voice clip (env `ACHE_COMPANION_CLIP`)
+//! under the half-duplex handshake in the `ache-performance`
+//! satellite — no conversational input is taken while the clip is
+//! outstanding (STOP excepted: it is sent on the click and cancels
+//! the performance), the surface acknowledges completion when
+//! playback ends, and a bounded timeout (clip duration + 1 s)
+//! releases the turn if the acknowledgement never comes. The
+//! clip's envelope is computed once by the T1 conditioner and fans
+//! out to the mouth channel below and to the P1 rumble source
+//! stream (env `ACHE_RUMBLE_SOCKET`, best-effort satellite path —
+//! never a device path; devices are reached only through ache).
+//!
 //! Window layer (Owner ruling (c)): a wlr layer-shell surface when the
 //! compositor offers one (src/layer.rs) — always on top, clicks pass
 //! through everywhere except her figure, the bloom and the panel. Without
@@ -26,6 +39,8 @@ use std::time::{Duration, Instant};
 
 use serde_json::{json, Value};
 use slint::{ComponentHandle, ModelRc, VecModel};
+
+use ache_performance::{FanOut, InputVerdict, Performance, Release};
 
 use mcp::{McpHandle, Reply};
 use region::Rect;
@@ -369,6 +384,12 @@ struct Ui {
     look: f32,
     look_stop: usize,
     last_tick: Instant,
+    // T3 performance surface state
+    perf: Performance,
+    perf_fan: Option<Rc<FanOut>>,
+    perf_epoch: Instant,
+    clip_configured: bool,
+    withhold_ack: bool,
     // what the server last told us — never guessed
     transport: Option<String>,
     armed: Option<bool>,
@@ -397,6 +418,12 @@ impl Ui {
             look: 0.0,
             look_stop: LOOK_IDLE,
             last_tick: Instant::now(),
+            perf: Performance::new(),
+            perf_fan: None,
+            perf_epoch: Instant::now(),
+            clip_configured: clip_path().is_some(),
+            withhold_ack: std::env::var("ACHE_COMPANION_WITHHOLD_ACK")
+                .is_ok_and(|v| v == "1"),
             transport: None,
             armed: None,
             reachable: None,
@@ -425,10 +452,20 @@ impl Ui {
             return "ache unreachable".into();
         }
         let t = self.transport.as_deref().unwrap_or("…");
-        match self.armed {
+        let base = match self.armed {
             Some(a) => format!("ache · {t} · master {}", if a { "ARMED" } else { "OFF" }),
             None => format!("ache · {t}"),
+        };
+        if self.perf.is_performing() {
+            format!("{base} · performing — input held")
+        } else {
+            base
         }
+    }
+
+    /// Monotonic millisecond clock for the performance handshake.
+    fn perf_now_ms(&self) -> u64 {
+        self.perf_epoch.elapsed().as_millis() as u64
     }
 }
 
@@ -457,6 +494,99 @@ fn load_look(idle: &slint::Image, idle_mask: &[Vec<Rect>]) -> Vec<(slint::Image,
         out.push((img, mask));
     }
     out
+}
+
+/// The voice clip the performance surface plays, if configured
+/// (env `ACHE_COMPANION_CLIP`, a WAV path). No clip configured, no
+/// performance surface: the Status panel simply has no Play action.
+fn clip_path() -> Option<PathBuf> {
+    std::env::var("ACHE_COMPANION_CLIP").ok().map(PathBuf::from)
+}
+
+/// Stream a rendered rumble event stream to ache's rumble socket in
+/// real time (best-effort satellite path, like the T1 bridge's
+/// `--socket` mode): a failure here is reported on stderr and never
+/// touches the performance or any device — ache's silence-decay law
+/// zeroes the source if the stream stops.
+fn stream_rumble(stream: String, rate_hz: u32, socket: String) {
+    std::thread::spawn(move || {
+        use std::io::Write;
+        let mut sock = match std::os::unix::net::UnixStream::connect(&socket) {
+            Ok(s) => s,
+            Err(e) => {
+                eprintln!("performance: rumble socket {socket} unreachable: {e}");
+                return;
+            }
+        };
+        let step = Duration::from_millis(1000 / u64::from(rate_hz).max(1));
+        for line in stream.lines() {
+            if sock.write_all(line.as_bytes()).is_err()
+                || sock.write_all(b"\n").is_err()
+            {
+                eprintln!("performance: rumble stream write failed; source will decay");
+                return;
+            }
+            std::thread::sleep(step);
+        }
+    });
+}
+
+/// Begin a performance of the configured clip: compute the envelope
+/// ONCE (T1 conditioner, via ache-performance's FanOut), queue the
+/// clip under the handshake, fan the one envelope out to the mouth
+/// channel (driven in the tick) and the rumble source stream.
+fn start_performance(ui: &AppWindow, s: &mut Ui) {
+    let Some(path) = clip_path() else { return };
+    let now = s.perf_now_ms();
+    let bytes = match std::fs::read(&path) {
+        Ok(b) => b,
+        Err(e) => {
+            set_panel(ui, "Voice clip", &format!("cannot read clip {path:?}: {e}"), 2, &[]);
+            return;
+        }
+    };
+    let fan = match FanOut::from_wav(&bytes, "riko-voice") {
+        Ok(f) => f,
+        Err(e) => {
+            set_panel(ui, "Voice clip", &format!("clip refused: {e}"), 2, &[]);
+            return;
+        }
+    };
+    if let Err(e) = s.perf.queue(fan.duration_ms, now) {
+        set_panel(ui, "Voice clip", &format!("cannot queue clip: {e}"), 2, &[]);
+        return;
+    }
+    eprintln!(
+        "performance: clip queued ({} ms; timeout bound {} ms)",
+        fan.duration_ms,
+        fan.duration_ms + ache_performance::TIMEOUT_MARGIN_MS
+    );
+    if let Ok(socket) = std::env::var("ACHE_RUMBLE_SOCKET") {
+        stream_rumble(fan.rumble_stream.clone(), fan.rate_hz, socket);
+    }
+    s.perf_fan = Some(Rc::new(fan));
+    ui.set_performing(true);
+    ui.set_input_held(true);
+    ui.set_mouth(0.0);
+    ui.set_status_line(s.status_line().into());
+    set_panel(
+        ui,
+        "Voice clip",
+        "Performing the clip. Input is held until she finishes; STOP cancels at once.",
+        0,
+        &[],
+    );
+}
+
+/// End a performance (completion, timeout, or STOP cancel): the
+/// mouth rests, the hold lifts, the status line tells the truth.
+fn end_performance(ui: &AppWindow, s: &mut Ui, how: &str) {
+    s.perf_fan = None;
+    ui.set_performing(false);
+    ui.set_input_held(false);
+    ui.set_mouth(0.0);
+    ui.set_status_line(s.status_line().into());
+    eprintln!("performance: {how}");
 }
 
 fn assets_dir() -> PathBuf {
@@ -550,9 +680,15 @@ fn master_actions(armed: Option<bool>) -> Vec<(&'static str, bool)> {
 }
 
 /// Every panel's buttons, from one place.
-fn panel_actions(hex: i32, armed: Option<bool>) -> Vec<(&'static str, bool)> {
+fn panel_actions(hex: i32, armed: Option<bool>, clip: bool) -> Vec<(&'static str, bool)> {
     match hex {
-        HEX_STATUS => master_actions(armed),
+        HEX_STATUS => {
+            let mut v = master_actions(armed);
+            if clip {
+                v.push(("Play voice clip", false));
+            }
+            v
+        }
         HEX_PATTERNS => (0..5)
             .filter_map(pattern_call)
             .map(|(label, _, _)| (label, false))
@@ -586,9 +722,9 @@ fn open_panel(ui: &AppWindow, s: &mut Ui, hex: i32, mcp: &McpHandle) {
             "Patterns",
             "Each button runs for 4 s through ache's gate (lovense_preset; Ramp is lovense_pattern).\n\nOutput needs the master switch ARMED (Status panel). While it is OFF, ache refuses and nothing runs.",
             0,
-            &panel_actions(HEX_PATTERNS, s.armed),
+            &panel_actions(HEX_PATTERNS, s.armed, s.clip_configured),
         ),
-        HEX_POWER => set_panel(ui, "Power (intensity)", &power_intro(s.ceiling), 0, &panel_actions(HEX_POWER, s.armed)),
+        HEX_POWER => set_panel(ui, "Power (intensity)", &power_intro(s.ceiling), 0, &panel_actions(HEX_POWER, s.armed, s.clip_configured)),
         HEX_PAIRING => {
             set_panel(ui, "Pairing", "Asking ache…", 0, &[]);
             s.pending.push(Pending { gen, call: Call::Pairing, rx: mcp.call("ache_pairing", json!({"action": "status"})) });
@@ -604,6 +740,9 @@ fn open_panel(ui: &AppWindow, s: &mut Ui, hex: i32, mcp: &McpHandle) {
 /// STOP preempts: the call goes out on the click, before any gesture or
 /// panel animation, and supersedes every call queued before it.
 fn stop_now(ui: &AppWindow, s: &mut Ui, mcp: &McpHandle) {
+    if s.perf.cancel() {
+        end_performance(ui, s, "cancelled by STOP");
+    }
     let rx = mcp.stop();
     s.gen += 1;
     s.pending.retain(|p| p.call == Call::Probe);
@@ -676,7 +815,7 @@ fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpH
         Reply::Refused { code, message } => {
             // the panel keeps its buttons: arm, then try again
             let title = ui.get_panel_title();
-            set_panel(ui, &title, &format!("ache refused: {code}\n{message}"), 0, &panel_actions(s.panel_hex, s.armed));
+            set_panel(ui, &title, &format!("ache refused: {code}\n{message}"), 0, &panel_actions(s.panel_hex, s.armed, s.clip_configured));
         }
         Reply::Data(v) => match p.call {
             Call::Status => {
@@ -695,12 +834,12 @@ fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpH
             }
             Call::Pairing | Call::Qr => {
                 let body = if p.call == Call::Qr { fmt_qr(&v) } else { fmt_pairing(&v) };
-                set_panel(ui, "Pairing", &body, 0, &panel_actions(HEX_PAIRING, s.armed));
+                set_panel(ui, "Pairing", &body, 0, &panel_actions(HEX_PAIRING, s.armed, s.clip_configured));
                 set_voice(ui, s, HEX_PAIRING);
             }
             Call::Output => {
                 let title = ui.get_panel_title();
-                set_panel(ui, &title, &fmt_output(&v, s.watchdog_secs), 0, &panel_actions(s.panel_hex, s.armed));
+                set_panel(ui, &title, &fmt_output(&v, s.watchdog_secs), 0, &panel_actions(s.panel_hex, s.armed, s.clip_configured));
             }
             Call::Probe => {}
         },
@@ -710,6 +849,32 @@ fn apply_reply(ui: &AppWindow, s: &mut Ui, p: &Pending, reply: Reply, mcp: &McpH
 fn panel_action(ui: &AppWindow, s: &mut Ui, index: i32, mcp: &McpHandle) {
     if !s.panel_open {
         return;
+    }
+    // T3: the Play voice clip action sits after the master switch on
+    // the Status panel. Starting a performance is conversational
+    // input: while a clip is outstanding it is held like the rest.
+    if s.panel_hex == HEX_STATUS
+        && s.clip_configured
+        && index == master_actions(s.armed).len() as i32
+    {
+        if s.perf.try_input(s.perf_now_ms()) == InputVerdict::Held {
+            eprintln!("performance: Play held — a clip is outstanding");
+            return;
+        }
+        start_performance(ui, s);
+        return;
+    }
+    // T3 input hold: while a clip performs, panel actions are held —
+    // except the stop-class ones (Disarm on the Status panel; STOP
+    // itself never reaches this function, it goes through stop_now).
+    if s.perf.is_performing() {
+        let stop_class =
+            s.panel_hex == HEX_STATUS && index == 0 && s.armed == Some(true);
+        if !stop_class {
+            eprintln!("performance: panel action held — a clip is outstanding");
+            ui.set_status_line(s.status_line().into());
+            return;
+        }
     }
     if s.panel_hex == HEX_STATUS && index == 0 {
         // The master switch lives here and only here (ruling (a)).
@@ -923,6 +1088,15 @@ fn main() {
             if !s.bloomed {
                 return;
             }
+            // T3 input hold: a hex click is conversational input and
+            // is held while a clip performs — STOP excepted, always.
+            if hex != HEX_STOP
+                && s.perf.try_input(s.perf_now_ms()) == InputVerdict::Held
+            {
+                eprintln!("performance: hex click held — a clip is outstanding");
+                ui.set_status_line(s.status_line().into());
+                return;
+            }
             s.bloomed = false;
             ui.set_bloom(0.0);
             if hex == HEX_STOP {
@@ -1004,6 +1178,33 @@ fn main() {
                     );
                     s.look_stop = stop;
                     ui.set_strip(strips.look[stop].0.clone());
+                }
+            }
+
+            // T3 performance: while a clip is outstanding, the
+            // mouth channel follows the one computed envelope; the
+            // surface acknowledges completion when playback ends
+            // (elapsed >= duration), and the bounded timeout
+            // releases the turn if that ack never comes (the
+            // ACHE_COMPANION_WITHHOLD_ACK=1 gate control withholds
+            // it deliberately).
+            if s.perf.is_performing() {
+                let now_ms = s.perf_now_ms();
+                let elapsed = s.perf.elapsed_ms(now_ms).unwrap_or(0);
+                let duration = s.perf_fan.as_ref().map(|f| f.duration_ms).unwrap_or(0);
+                if let Some(fan) = s.perf_fan.clone() {
+                    ui.set_mouth(fan.mouth_at(elapsed) as f32);
+                }
+                if elapsed >= duration && !s.withhold_ack {
+                    if let Some(Release::Completed { at_ms }) = s.perf.acknowledge(now_ms) {
+                        end_performance(&ui, &mut s, &format!("completed (ack at {at_ms} ms)"));
+                    }
+                } else if let Some(Release::Timeout { bound_ms, .. }) = s.perf.poll(now_ms) {
+                    end_performance(
+                        &ui,
+                        &mut s,
+                        &format!("timeout release at bound {bound_ms} ms — surface never acknowledged"),
+                    );
                 }
             }
 
@@ -1091,6 +1292,17 @@ fn main() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn status_line_names_the_input_hold_while_performing() {
+        // T3: the hold is visible, named on the surface's own line.
+        let mut s = Ui::new();
+        assert!(!s.status_line().contains("input held"));
+        s.perf.queue(2_000, s.perf_now_ms()).unwrap();
+        assert!(s.status_line().contains("performing — input held"));
+        s.perf.cancel();
+        assert!(!s.status_line().contains("input held"));
+    }
 
     #[test]
     fn footer_names_the_transport_the_server_reported() {
