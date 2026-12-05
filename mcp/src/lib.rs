@@ -51,6 +51,7 @@ mod funscript;
 mod game;
 mod guard;
 mod pattern;
+mod preset;
 mod provider;
 // The ble-device-profile/1 module (generic-BLE programme T4),
 // public since T5: the ache-boudoir-bind consumer builds its
