@@ -1,0 +1,1 @@
+{"audio_wav":"session.wav","difficulty":2,"duration_ms":600000,"format":"ache.coach/v1","id":"example-coach","lanes":[{"device":"buttplug:0","function":"Vibrate","kind":"intensity"},{"device":"tcode:0","kind":"position"}],"seed":7}

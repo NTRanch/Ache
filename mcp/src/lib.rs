@@ -43,6 +43,10 @@ pub mod ble_enrol;
 pub mod ble_pyjson;
 pub mod ble_sim;
 pub mod ble_transport;
+/// The coach session generator (operator tooling): beat grids in,
+/// frozen program specs out. It produces specs, never output —
+/// everything it emits is loaded and gated like any other spec.
+pub mod coach;
 mod config;
 mod decide;
 mod error;
