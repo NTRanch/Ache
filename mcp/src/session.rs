@@ -781,7 +781,8 @@ fn selector(device: &Device) -> String {
         | ProviderId::Tcode
         | ProviderId::Xtoys
         | ProviderId::Ble
-        | ProviderId::Intiface => device.id.clone(),
+        | ProviderId::Intiface
+        | ProviderId::Joy => device.id.clone(),
     }
 }
 

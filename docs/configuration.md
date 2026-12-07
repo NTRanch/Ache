@@ -250,6 +250,31 @@ feature's API maximum.
 | `feature` | string | *(required)* | The capability's name, 1..=64 bytes. Either a unified gate feature name (mapped — see `max`) or a provider-native name carried unmapped. Declaring the same feature twice for one device refuses the config. |
 | `max` | integer | *(see text)* | For a gate feature (`Vibrate` 20, `Rotate` 20, `Pump` 3, `Thrusting` 20, `Fingering` 20, `Suction` 20, `Depth` 3, `Stroke` 100, `Oscillate` 20, `All` 20 — the number is that feature's API maximum): **required**, 1..=the feature's API maximum, on the unified scale. For a name outside the gate's vocabulary — an electrical modality above all — `max` must be **absent**: the capability is carried unmapped, the gate refuses it by name, and it is never folded into a motor modality. |
 
+## `[joy]` — the custom-BLE `JoyAndAccelerometer` provider (#257)
+
+The measured custom-BLE contract (ESP32 peripheral advertising
+`JoyAndAccelerometer`), landed 2026-12-06 in `mcp/src/provider_joy.rs`.
+Off by default. Output is a 2-byte frame [vibration, LED] written only
+when a byte changed; the vibration byte is the gate-approved Vibrate
+strength converted through the measured peak-hold / decay x0.88 codec.
+LED is not a gate-vocabulary feature: it is carried as device data
+(unmapped, refused by name) and held off — the measured LED formula is
+game state ache does not have. The accelerometer channel is likewise
+carried unmapped (an input; its measured decode and drive mapping are
+pure input-side data in `provider_joy`). No credentials exist in this
+contract and none can be named here. Over-the-air transport is
+HELD-UNTESTED: no physical peripheral exists in the estate.
+
+| Option | Type | Default | Controls |
+| --- | --- | --- | --- |
+| `enabled` | boolean | `false` | Whether the Joy provider runs at all. |
+| `device_name` | string | `"JoyAndAccelerometer"` | Advertised device name scanned for. |
+| `service_uuid` | string | `"40f2b352-5eb0-11ed-9b6a-0242ac120002"` | GATT service UUID. |
+| `notify_uuid` | string | `"40f2b6e0-5eb0-11ed-9b6a-0242ac120002"` | Subscribe/read characteristic (device->ache). |
+| `write_uuid` | string | `"40f2b8f2-5eb0-11ed-9b6a-0242ac120002"` | Write characteristic (ache->device). |
+| `mtu` | integer | `185` | MTU to request, 23..=517. |
+| `rssi_poll_ms` | integer | `2000` | RSSI poll interval, 100..=60000 ms. |
+
 ## Companion environment (not server configuration)
 
 The ache companion app (Lana's desktop UI, in

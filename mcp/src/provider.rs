@@ -56,6 +56,10 @@ pub enum ProviderId {
     /// provider above. Opt-in, off by default; see
     /// `provider_intiface`.
     Intiface,
+    /// The custom-BLE `JoyAndAccelerometer` provider (ESP32):
+    /// the measured #257 contract, opt-in and off by default;
+    /// see `provider_joy`.
+    Joy,
 }
 
 impl ProviderId {
@@ -68,6 +72,7 @@ impl ProviderId {
             ProviderId::Xtoys => "xtoys",
             ProviderId::Ble => "ble",
             ProviderId::Intiface => "intiface",
+            ProviderId::Joy => "joy",
         }
     }
 }

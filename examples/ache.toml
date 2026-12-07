@@ -258,3 +258,14 @@ webhook_id_pass_entry = "xtoys/webhook-id"
 # # For an unmapped name: must be absent — the gate refuses it
 # # by name.
 # max = 20
+
+# The custom-BLE JoyAndAccelerometer provider (#257). Off by default;
+# the defaults below are the measured contract values.
+[joy]
+enabled = false
+# device_name = "JoyAndAccelerometer"
+# service_uuid = "40f2b352-5eb0-11ed-9b6a-0242ac120002"
+# notify_uuid = "40f2b6e0-5eb0-11ed-9b6a-0242ac120002"
+# write_uuid = "40f2b8f2-5eb0-11ed-9b6a-0242ac120002"
+# mtu = 185
+# rssi_poll_ms = 2000

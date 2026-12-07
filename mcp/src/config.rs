@@ -120,6 +120,9 @@ pub struct Config {
     /// the embedded Buttplug provider remains the default
     /// Buttplug route.
     pub intiface: IntifaceConfig,
+    /// The custom-BLE `JoyAndAccelerometer` provider (#257).
+    /// Off by default.
+    pub joy: JoyConfig,
 }
 
 /// The `[intiface]` section, validated: the Intiface client
@@ -184,6 +187,56 @@ impl IntifaceClientKind {
             "engine" => Some(IntifaceClientKind::Engine),
             "central" => Some(IntifaceClientKind::Central),
             _ => None,
+        }
+    }
+}
+
+/// The `[joy]` section, validated: the custom-BLE
+/// `JoyAndAccelerometer` provider's posture and contract data
+/// (#257 landing, 2026-12-06). Off by default. The device name
+/// and UUIDs are config data whose defaults are the measured
+/// values of record (`provider_joy`); no credential can be named
+/// here — this contract has none, and an unknown key (a stray
+/// token above all) refuses the whole config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoyConfig {
+    /// Whether the provider runs at all. Default OFF.
+    pub enabled: bool,
+    /// Advertised device name scanned for.
+    pub device_name: String,
+    /// GATT service UUID.
+    pub service_uuid: String,
+    /// Subscribe/read characteristic UUID (device->ache).
+    pub notify_uuid: String,
+    /// Write characteristic UUID (ache->device).
+    pub write_uuid: String,
+    /// MTU to request, 23..=517 (measured default 185).
+    pub mtu: u16,
+    /// RSSI poll interval, ms (measured default 2000).
+    pub rssi_poll_ms: u32,
+}
+
+impl Default for JoyConfig {
+    fn default() -> JoyConfig {
+        JoyConfig {
+            enabled: false,
+            device_name: "JoyAndAccelerometer".to_string(),
+            service_uuid: "40f2b352-5eb0-11ed-9b6a-0242ac120002".to_string(),
+            notify_uuid: "40f2b6e0-5eb0-11ed-9b6a-0242ac120002".to_string(),
+            write_uuid: "40f2b8f2-5eb0-11ed-9b6a-0242ac120002".to_string(),
+            mtu: 185,
+            rssi_poll_ms: 2000,
+        }
+    }
+}
+
+impl JoyConfig {
+    /// The measured defaults with the provider enabled (tests and
+    /// operator wiring that builds the config in code).
+    pub fn default_enabled() -> JoyConfig {
+        JoyConfig {
+            enabled: true,
+            ..JoyConfig::default()
         }
     }
 }
@@ -361,6 +414,7 @@ impl Default for Config {
             xtoys: XtoysConfig::default(),
             ble: BleConfig::default(),
             intiface: IntifaceConfig::default(),
+            joy: JoyConfig::default(),
         }
     }
 }
@@ -384,6 +438,7 @@ struct RawConfig {
     xtoys: Option<RawXtoys>,
     ble: Option<RawBle>,
     intiface: Option<RawIntiface>,
+    joy: Option<RawJoy>,
 }
 
 /// The `[rumble]` section: the `ache.rumble/v1` input. Sources and
@@ -713,6 +768,74 @@ struct RawBleChannel {
     ceiling: Option<i64>,
 }
 
+/// The `[joy]` section. Same fail-closed discipline.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawJoy {
+    enabled: Option<bool>,
+    device_name: Option<String>,
+    service_uuid: Option<String>,
+    notify_uuid: Option<String>,
+    write_uuid: Option<String>,
+    mtu: Option<i64>,
+    rssi_poll_ms: Option<i64>,
+}
+
+fn validate_uuid(field: &str, value: String) -> Result<String> {
+    let ok = value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    if !ok {
+        return invalid(field, format!("`{value}` is not a canonical UUID"));
+    }
+    Ok(value.to_ascii_lowercase())
+}
+
+fn validate_joy(raw: RawJoy) -> Result<JoyConfig> {
+    let defaults = JoyConfig::default();
+    let device_name = match raw.device_name {
+        None => defaults.device_name,
+        Some(name) => {
+            validate_ident("joy.device_name", &name, 64)?;
+            name
+        }
+    };
+    let mtu = match raw.mtu {
+        None => defaults.mtu,
+        Some(mtu) => match u16::try_from(mtu) {
+            Ok(mtu) if (23..=517).contains(&mtu) => mtu,
+            _ => return invalid("joy.mtu", format!("{mtu} is outside 23..=517")),
+        },
+    };
+    let rssi_poll_ms = match raw.rssi_poll_ms {
+        None => defaults.rssi_poll_ms,
+        Some(ms) => match u32::try_from(ms) {
+            Ok(ms) if (100..=60_000).contains(&ms) => ms,
+            _ => return invalid("joy.rssi_poll_ms", format!("{ms} is outside 100..=60000")),
+        },
+    };
+    Ok(JoyConfig {
+        enabled: raw.enabled.unwrap_or(defaults.enabled),
+        device_name,
+        service_uuid: match raw.service_uuid {
+            None => defaults.service_uuid,
+            Some(v) => validate_uuid("joy.service_uuid", v)?,
+        },
+        notify_uuid: match raw.notify_uuid {
+            None => defaults.notify_uuid,
+            Some(v) => validate_uuid("joy.notify_uuid", v)?,
+        },
+        write_uuid: match raw.write_uuid {
+            None => defaults.write_uuid,
+            Some(v) => validate_uuid("joy.write_uuid", v)?,
+        },
+        mtu,
+        rssi_poll_ms,
+    })
+}
+
 /// Validate the `[ble]` section. Structural law only — the
 /// binding-versus-profile law (anchor equality, unknown channels,
 /// widening ceilings) is provider_ble's binding resolution, which
@@ -1002,6 +1125,10 @@ impl Config {
             intiface: match raw.intiface {
                 None => IntifaceConfig::default(),
                 Some(section) => validate_intiface(section)?,
+            },
+            joy: match raw.joy {
+                None => JoyConfig::default(),
+                Some(section) => validate_joy(section)?,
             },
         })
     }
@@ -2205,5 +2332,34 @@ threshold_percent = 75
             }
         }
         assert_eq!(seen, 5, "five adapter profiles ship");
+    }
+}
+
+#[cfg(test)]
+mod joy_config_tests {
+    use super::*;
+
+    #[test]
+    fn joy_defaults_are_the_measured_contract() {
+        let config = Config::default();
+        assert!(!config.joy.enabled, "joy is off by default");
+        assert_eq!(config.joy.device_name, crate::provider_joy::DEVICE_NAME);
+        assert_eq!(config.joy.service_uuid, crate::provider_joy::SERVICE_UUID);
+        assert_eq!(config.joy.notify_uuid, crate::provider_joy::NOTIFY_UUID);
+        assert_eq!(config.joy.write_uuid, crate::provider_joy::WRITE_UUID);
+        assert_eq!(config.joy.mtu, crate::provider_joy::MTU);
+        assert_eq!(config.joy.rssi_poll_ms, 2000);
+    }
+
+    #[test]
+    fn joy_section_parses_and_unknown_keys_refuse() {
+        let config = Config::from_toml_str("[joy]\nenabled = true\n").unwrap();
+        assert!(config.joy.enabled);
+        assert_eq!(config.joy.device_name, "JoyAndAccelerometer");
+        // Unknown keys refuse the whole config (a credential-shaped
+        // key above all: this contract has no credentials).
+        assert!(Config::from_toml_str("[joy]\nenabled = true\ntoken = \"x\"\n").is_err());
+        assert!(Config::from_toml_str("[joy]\nmtu = 9999\n").is_err());
+        assert!(Config::from_toml_str("[joy]\nservice_uuid = \"nope\"\n").is_err());
     }
 }

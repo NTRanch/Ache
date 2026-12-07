@@ -61,6 +61,7 @@ mod provider;
 pub mod provider_ble;
 mod provider_buttplug;
 mod provider_intiface;
+pub mod provider_joy;
 mod provider_server_api;
 mod provider_tcode;
 mod provider_xtoys;
@@ -156,6 +157,7 @@ fn serve_session(
     let (server_api, pairing) = server_api_provider(&config);
     let rumble = config.rumble.clone();
     let game = config.game.clone();
+    let joy_config = config.joy.clone();
     let config_for_tcode = config.clone();
     let xtoys = xtoys_provider(&config);
     // The generic-BLE provider: a binding that does not resolve
@@ -178,6 +180,17 @@ fn serve_session(
         .with_xtoys(xtoys);
     if let Some(ble) = ble {
         server = server.with_ble(ble);
+    }
+    // The custom-BLE JoyAndAccelerometer provider (#257): opt-in,
+    // off by default; the real-BLE backend posture is the existing
+    // transport seam's UnavailableTransport (HELD-UNTESTED over
+    // the air — see provider_joy).
+    if joy_config.enabled {
+        let joy = crate::provider_joy::JoyProvider::new(
+            joy_config.clone(),
+            std::sync::Arc::new(crate::ble_transport::UnavailableTransport),
+        );
+        server = server.with_joy(Box::new(joy));
     }
     let server = Arc::new(server);
     // The ache.rumble/v1 live input: only when the operator turned it
