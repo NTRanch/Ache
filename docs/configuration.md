@@ -52,6 +52,31 @@ disagree, the code is right and this page is a bug.
 | `enabled` | boolean | `true` | Whether the embedded, in-process Buttplug provider runs at all. On by default: the unified server serves both the Lovense and Buttplug providers unless told otherwise. Only the BLE and USB-serial hardware managers are wired; the websocket-server manager is deliberately not (it would open a listening socket). |
 | `scan_ms` | integer | `1500` | How long one Buttplug discovery scan listens, in milliseconds, 100..=10000. |
 
+## `[intiface]` — the Intiface client provider (opt-in, #251)
+
+A websocket **client** to an external Intiface instance the
+operator runs — a different shape from the embedded `[buttplug]`
+provider, which runs a Buttplug server in-process. Opt-in and
+off by default; the embedded provider remains the default
+Buttplug route. The measured contract (specification of record:
+the #251 cleanroom RECORD §3/§6): the client connects to
+`ws://<host>:<port>/buttplug`, commands are throttled to one per
+150 ms (`TimeBetweenCommands`; stop is never throttled), and
+gate-approved strengths are converted at the transport layer as
+percent → scalar /100 capped at 0.99 — ache's ceiling refusal
+governs first, so the cap never clamps a refused request.
+Vibrate and Rotate are separate channels; a peer-reported
+nipple channel is carried unmapped (`max: null`) and refused by
+name, never folded into a motor modality. No credentials exist
+on this route.
+
+| Option | Type | Default | Controls |
+| --- | --- | --- | --- |
+| `enabled` | boolean | `false` | Whether the Intiface client provider runs at all. With `false` the provider is inert. |
+| `kind` | string | `"engine"` | Which Intiface flavour the operator runs: `"engine"` (IntifaceEngine = 0) or `"central"` (IntifaceCentral = 1). Both are the same websocket client contract. Any other value refuses the config. |
+| `host` | string | `"127.0.0.1"` | The Intiface instance's host: a bare hostname or IPv4 address (no scheme, path, or port); empty refuses the config. Host and port are always configuration, never constants. |
+| `port` | integer | `62346` | The Intiface instance's websocket port, 1..=65535. 62346 is the measured default value only. |
+
 ## `[server_api]` — the Lovense Server API provider (opt-in)
 
 The cloud route: commands relayed through Lovense's cloud with a

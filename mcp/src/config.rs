@@ -52,6 +52,15 @@ pub const XTOYS_SLUG_BYTES_MAX: usize = 64;
 /// Longest DNS name, in bytes.
 pub const HOST_BYTES_MAX: usize = 253;
 pub const PORT_DEFAULT: u16 = 20010;
+/// Default port of an external Intiface instance for the
+/// `[intiface]` client provider (#251 landing, Owner decision 66,
+/// 2026-12-06): the measured default from the specification of
+/// record. A DEFAULT only — host and port are always
+/// configuration, never constants: the instance's port moves.
+pub const INTIFACE_PORT_DEFAULT: u16 = 62346;
+/// Default host of an external Intiface instance, as measured
+/// (the connection URL is built on 127.0.0.1).
+pub const INTIFACE_HOST_DEFAULT: &str = "127.0.0.1";
 pub const WATCHDOG_SECS_DEFAULT: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +115,77 @@ pub struct Config {
     /// profiles bound to units by `[[ble.device]]` declarations.
     /// Off by default — an enrolled fleet is an explicit opt-in.
     pub ble: BleConfig,
+    /// The Intiface client provider (#251 landing): a websocket
+    /// client to an EXTERNAL Intiface instance. Off by default —
+    /// the embedded Buttplug provider remains the default
+    /// Buttplug route.
+    pub intiface: IntifaceConfig,
+}
+
+/// The `[intiface]` section, validated: the Intiface client
+/// provider's posture and target. The measured contract (RECORD
+/// §3/§6 of the #251 specification of record): the client
+/// connects to `ws://<host>:<port>/buttplug`; the client kind is
+/// `IntifaceEngine = 0` or `IntifaceCentral = 1`, naming which
+/// Intiface flavour the operator runs — both are the same
+/// websocket client contract. Host and port are configuration,
+/// never constants; 62346 is only the default port value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntifaceConfig {
+    /// Whether the provider runs at all. Default OFF: an external
+    /// Intiface is an explicit operator opt-in.
+    pub enabled: bool,
+    /// Which Intiface flavour the operator runs.
+    pub kind: IntifaceClientKind,
+    /// The Intiface instance's host (bare hostname or IPv4).
+    pub host: String,
+    /// The Intiface instance's websocket port, 1..=65535.
+    pub port: u16,
+}
+
+impl Default for IntifaceConfig {
+    fn default() -> IntifaceConfig {
+        IntifaceConfig {
+            enabled: false,
+            kind: IntifaceClientKind::Engine,
+            host: INTIFACE_HOST_DEFAULT.to_string(),
+            port: INTIFACE_PORT_DEFAULT,
+        }
+    }
+}
+
+/// The dual Intiface client kinds, with the measured enum
+/// discriminants of the specification of record:
+/// `IntifaceEngine = 0`, `IntifaceCentral = 1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntifaceClientKind {
+    Engine,
+    Central,
+}
+
+impl IntifaceClientKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            IntifaceClientKind::Engine => "engine",
+            IntifaceClientKind::Central => "central",
+        }
+    }
+
+    /// The measured discriminant: Engine = 0, Central = 1.
+    pub fn discriminant(self) -> u8 {
+        match self {
+            IntifaceClientKind::Engine => 0,
+            IntifaceClientKind::Central => 1,
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<IntifaceClientKind> {
+        match text {
+            "engine" => Some(IntifaceClientKind::Engine),
+            "central" => Some(IntifaceClientKind::Central),
+            _ => None,
+        }
+    }
 }
 
 /// The `[xtoys]` section, validated: the XToys webhook provider's
@@ -280,6 +360,7 @@ impl Default for Config {
             tcode: TcodeConfig::default(),
             xtoys: XtoysConfig::default(),
             ble: BleConfig::default(),
+            intiface: IntifaceConfig::default(),
         }
     }
 }
@@ -302,6 +383,7 @@ struct RawConfig {
     tcode: Option<RawTcode>,
     xtoys: Option<RawXtoys>,
     ble: Option<RawBle>,
+    intiface: Option<RawIntiface>,
 }
 
 /// The `[rumble]` section: the `ache.rumble/v1` input. Sources and
@@ -709,6 +791,54 @@ struct RawButtplug {
     scan_ms: Option<i64>,
 }
 
+/// The `[intiface]` section: the Intiface client provider's
+/// knobs (#251 landing). Same fail-closed discipline — unknown
+/// keys refuse; there is no credential field at all (the route
+/// is a local websocket to the operator's own Intiface).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawIntiface {
+    enabled: Option<bool>,
+    kind: Option<String>,
+    host: Option<String>,
+    port: Option<i64>,
+}
+
+/// Validate the `[intiface]` section.
+fn validate_intiface(raw: RawIntiface) -> Result<IntifaceConfig> {
+    let defaults = IntifaceConfig::default();
+    let kind = match raw.kind.as_deref() {
+        None => defaults.kind,
+        Some(text) => match IntifaceClientKind::parse(text) {
+            Some(kind) => kind,
+            None => {
+                return invalid(
+                    "intiface.kind",
+                    format!("`{text}` is not engine or central"),
+                );
+            }
+        },
+    };
+    let host = match raw.host {
+        None => defaults.host,
+        Some(host) if !host.is_empty() => validate_host(host)?,
+        Some(_) => return invalid("intiface.host", "must not be empty"),
+    };
+    let port = match raw.port {
+        None => defaults.port,
+        Some(port) => match u16::try_from(port) {
+            Ok(port) if port >= 1 => port,
+            _ => return invalid("intiface.port", format!("{port} is outside 1..=65535")),
+        },
+    };
+    Ok(IntifaceConfig {
+        enabled: raw.enabled.unwrap_or(defaults.enabled),
+        kind,
+        host,
+        port,
+    })
+}
+
 /// The `[server_api]` section: the Server API provider's knobs
 /// (D-1451). It can name password-store paths only — a credential
 /// value has no field to land in, and an unknown key (a stray
@@ -868,6 +998,10 @@ impl Config {
             ble: match raw.ble {
                 None => BleConfig::default(),
                 Some(section) => validate_ble(section)?,
+            },
+            intiface: match raw.intiface {
+                None => IntifaceConfig::default(),
+                Some(section) => validate_intiface(section)?,
             },
         })
     }
@@ -1506,6 +1640,64 @@ mod tests {
             assert!(refused(&text).message.contains("host"), "host {host:?}");
         }
         refused(&format!("host = \"{}\"", "a".repeat(254)));
+    }
+
+    #[test]
+    fn intiface_section_defaults_off_with_measured_defaults() {
+        let config = Config::default();
+        assert!(
+            !config.intiface.enabled,
+            "the client provider is off by default"
+        );
+        assert_eq!(config.intiface.kind, IntifaceClientKind::Engine);
+        assert_eq!(config.intiface.kind.discriminant(), 0);
+        assert_eq!(config.intiface.host, "127.0.0.1");
+        assert_eq!(config.intiface.port, 62346);
+        let config = Config::from_toml_str("[intiface]\n").unwrap();
+        assert!(!config.intiface.enabled, "an empty section stays off");
+        assert_eq!(config.intiface.port, INTIFACE_PORT_DEFAULT);
+    }
+
+    #[test]
+    fn intiface_section_parses_kind_host_and_port() {
+        let config = Config::from_toml_str(
+            "[intiface]\nenabled = true\nkind = \"central\"\nhost = \"192.168.1.20\"\nport = 12345\n",
+        )
+        .unwrap();
+        assert!(config.intiface.enabled);
+        assert_eq!(config.intiface.kind, IntifaceClientKind::Central);
+        assert_eq!(config.intiface.kind.discriminant(), 1);
+        assert_eq!(config.intiface.host, "192.168.1.20");
+        assert_eq!(config.intiface.port, 12345);
+    }
+
+    #[test]
+    fn intiface_section_is_fail_closed() {
+        assert_eq!(
+            refused("[intiface]\ntoken = \"x\"").code,
+            crate::error::ErrorCode::ConfigInvalid,
+            "an unknown key (a credential above all) refuses the config"
+        );
+        assert!(
+            refused("[intiface]\nkind = \"desktop\"")
+                .message
+                .contains("intiface.kind")
+        );
+        assert!(
+            refused("[intiface]\nport = 0")
+                .message
+                .contains("intiface.port")
+        );
+        assert!(
+            refused("[intiface]\nport = 65536")
+                .message
+                .contains("intiface.port")
+        );
+        assert!(
+            refused("[intiface]\nhost = \"\"")
+                .message
+                .contains("intiface.host")
+        );
     }
 
     #[test]
