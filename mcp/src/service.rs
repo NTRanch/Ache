@@ -39,13 +39,15 @@ use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, ContentBlock,
     CreateTaskResult, ErrorCode, ExtensionCapabilities, GetTaskParams, GetTaskResult,
-    Implementation, InitializeResult, ListToolsResult, MetaObject, ProtocolVersion,
-    ServerCapabilities, Tool, ToolAnnotations, UpdateTaskParams,
+    Implementation, InitializeResult, ListResourcesResult, ListToolsResult, MetaObject,
+    ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+    ResourceContents, ServerCapabilities, Tool, ToolAnnotations, UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer};
 use serde_json::Value;
 
+use crate::app;
 use crate::receipt::{self, ReceiptDraft};
 use crate::server::{
     self, PROGRAM_RUN_TOOL, SERVER_NAME, SERVER_VERSION, Server, TaskStartRefusal,
@@ -117,18 +119,28 @@ impl ServerHandler for AcheService {
         info.capabilities = ServerCapabilities::builder()
             .enable_tools()
             .enable_tasks()
+            .enable_resources()
             .build();
+        // Every extension declaration MERGES into the
+        // builder-built extensions map (get_or_insert_with +
+        // insert/extend) rather than replacing it:
+        // `enable_tasks()` has already placed the tasks extension
+        // there, and rmcp refuses every `tasks/*` call when the
+        // server's own advertised capabilities lack that entry —
+        // replacing the map silently darkened the whole task
+        // surface in exactly the signer sessions the receipt
+        // extension exists for (the pair_wire signer lifecycle
+        // failure, diagnosed in the pair's build record). The
+        // Apps surface declaration merges the same way, so the
+        // one map carries tasks, the UI extension, and (below)
+        // the receipt extension together.
+        info.capabilities
+            .extensions
+            .get_or_insert_with(ExtensionCapabilities::new)
+            .insert(app::UI_EXTENSION_ID.to_string(), app::extension_settings());
         // The receipt extension is advertised only when a signer
         // is configured: advertising an extension the server
-        // cannot honour would be a false claim. The declaration
-        // MERGES into the builder-built map rather than replacing
-        // it: `enable_tasks()` has already placed the tasks
-        // extension there, and rmcp refuses every `tasks/*` call
-        // when the server's own advertised capabilities lack that
-        // entry — replacing the map silently darkened the whole
-        // task surface in exactly the signer sessions the receipt
-        // extension exists for (the pair_wire signer lifecycle
-        // failure, diagnosed in the pair's build record).
+        // cannot honour would be a false claim.
         if self.server.receipt_issuer().is_some() {
             info.capabilities
                 .extensions
@@ -146,6 +158,52 @@ impl ServerHandler for AcheService {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         Ok(ListToolsResult::with_all_items(build_tools()))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        Ok(ListResourcesResult::with_all_items(vec![
+            app::board_resource(),
+        ]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        if request.uri != app::STATUS_BOARD_URI {
+            return Err(McpError::invalid_params(
+                format!("unknown resource: {}", request.uri),
+                None,
+            ));
+        }
+        // Render at read time from a live snapshot, on a blocking
+        // thread behind the dispatch lock: the snapshot performs
+        // the same provider discovery the read-only tools perform,
+        // under the same one-call-at-a-time contract.
+        let server = Arc::clone(&self.server);
+        let lock = Arc::clone(&self.dispatch_lock);
+        let html = tokio::task::spawn_blocking(move || {
+            let _held = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+            app::render_board(&server.app_snapshot())
+        })
+        .await
+        .map_err(|cause| {
+            McpError::internal_error(format!("board render task failed: {cause}"), None)
+        })?;
+        Ok(
+            ReadResourceResult::new(vec![ResourceContents::TextResourceContents {
+                uri: app::STATUS_BOARD_URI.to_string(),
+                mime_type: Some(app::APP_MIME_TYPE.to_string()),
+                text: html,
+                meta: Some(app::resource_ui_meta()),
+            }])
+            .into(),
+        )
     }
 
     async fn call_tool(
@@ -392,6 +450,9 @@ fn build_tools() -> Vec<Tool> {
                 .to_string();
             let schema = definition.get("inputSchema")?.as_object()?.clone();
             let mut tool = Tool::new(name, description, schema);
+            if tool.name == "ache_devices" {
+                tool.meta = Some(app::tool_ui_meta());
+            }
             if let Some(annotations) = definition.get("annotations") {
                 let text = |key: &str| {
                     annotations
@@ -432,6 +493,43 @@ mod tests {
             stop.annotations.as_ref().expect("annotations").title,
             Some("Lovense stop".into())
         );
+    }
+
+    #[test]
+    fn capabilities_advertise_the_apps_extension() {
+        let config = crate::config::Config::default();
+        let transport = crate::transport::from_config(&config);
+        let server = Server::new(config, transport);
+        let info = AcheService::new(Arc::new(server)).get_info();
+        assert!(info.capabilities.tools.is_some(), "tools capability kept");
+        assert!(
+            info.capabilities.resources.is_some(),
+            "resources capability added"
+        );
+        let extensions = info.capabilities.extensions.expect("extensions advertised");
+        let ui = extensions
+            .get(app::UI_EXTENSION_ID)
+            .expect("Apps extension advertised");
+        assert_eq!(ui["mimeTypes"], serde_json::json!([app::APP_MIME_TYPE]));
+    }
+
+    #[test]
+    fn ache_devices_definition_carries_the_apps_link() {
+        let tools = build_tools();
+        let devices = tools
+            .iter()
+            .find(|tool| tool.name == "ache_devices")
+            .expect("ache_devices served");
+        let meta = devices.meta.as_ref().expect("Apps _meta on ache_devices");
+        assert_eq!(
+            meta.get("ui").and_then(|ui| ui.get("resourceUri")),
+            Some(&serde_json::json!(app::STATUS_BOARD_URI))
+        );
+        let others: Vec<_> = tools
+            .iter()
+            .filter(|tool| tool.name != "ache_devices" && tool.meta.is_some())
+            .collect();
+        assert!(others.is_empty(), "only the backing tool carries the link");
     }
 
     #[test]

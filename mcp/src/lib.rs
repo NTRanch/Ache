@@ -38,6 +38,7 @@
 
 #![forbid(unsafe_code)]
 
+mod app;
 mod automation;
 pub mod ble_enrol;
 pub mod ble_pyjson;
