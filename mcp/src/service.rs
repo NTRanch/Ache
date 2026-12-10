@@ -27,13 +27,15 @@ use std::time::Duration;
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorCode,
-    Implementation, InitializeResult, ListToolsResult, ProtocolVersion, ServerCapabilities, Tool,
-    ToolAnnotations,
+    ExtensionCapabilities, Implementation, InitializeResult, ListResourcesResult, ListToolsResult,
+    ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
+    ResourceContents, ServerCapabilities, Tool, ToolAnnotations,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer};
 use serde_json::Value;
 
+use crate::app;
 use crate::server::{self, SERVER_NAME, SERVER_VERSION, Server};
 
 /// The handshake instructions text, carried over from the
@@ -94,7 +96,14 @@ impl ServerHandler for AcheService {
     fn get_info(&self) -> InitializeResult {
         let mut info = InitializeResult::default();
         info.protocol_version = ProtocolVersion::V_2026_07_28;
-        info.capabilities = ServerCapabilities::builder().enable_tools().build();
+        let mut capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_resources()
+            .build();
+        let mut extensions = ExtensionCapabilities::new();
+        extensions.insert(app::UI_EXTENSION_ID.to_string(), app::extension_settings());
+        capabilities.extensions = Some(extensions);
+        info.capabilities = capabilities;
         info.server_info = Implementation::new(SERVER_NAME, SERVER_VERSION);
         info.instructions = Some(INSTRUCTIONS.into());
         info
@@ -106,6 +115,52 @@ impl ServerHandler for AcheService {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         Ok(ListToolsResult::with_all_items(build_tools()))
+    }
+
+    async fn list_resources(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourcesResult, McpError> {
+        Ok(ListResourcesResult::with_all_items(vec![
+            app::board_resource(),
+        ]))
+    }
+
+    async fn read_resource(
+        &self,
+        request: ReadResourceRequestParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ReadResourceResponse, McpError> {
+        if request.uri != app::STATUS_BOARD_URI {
+            return Err(McpError::invalid_params(
+                format!("unknown resource: {}", request.uri),
+                None,
+            ));
+        }
+        // Render at read time from a live snapshot, on a blocking
+        // thread behind the dispatch lock: the snapshot performs
+        // the same provider discovery the read-only tools perform,
+        // under the same one-call-at-a-time contract.
+        let server = Arc::clone(&self.server);
+        let lock = Arc::clone(&self.dispatch_lock);
+        let html = tokio::task::spawn_blocking(move || {
+            let _held = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+            app::render_board(&server.app_snapshot())
+        })
+        .await
+        .map_err(|cause| {
+            McpError::internal_error(format!("board render task failed: {cause}"), None)
+        })?;
+        Ok(
+            ReadResourceResult::new(vec![ResourceContents::TextResourceContents {
+                uri: app::STATUS_BOARD_URI.to_string(),
+                mime_type: Some(app::APP_MIME_TYPE.to_string()),
+                text: html,
+                meta: Some(app::resource_ui_meta()),
+            }])
+            .into(),
+        )
     }
 
     async fn call_tool(
@@ -178,6 +233,9 @@ fn build_tools() -> Vec<Tool> {
                 .to_string();
             let schema = definition.get("inputSchema")?.as_object()?.clone();
             let mut tool = Tool::new(name, description, schema);
+            if tool.name == "ache_devices" {
+                tool.meta = Some(app::tool_ui_meta());
+            }
             if let Some(annotations) = definition.get("annotations") {
                 let text = |key: &str| {
                     annotations
@@ -218,6 +276,43 @@ mod tests {
             stop.annotations.as_ref().expect("annotations").title,
             Some("Lovense stop".into())
         );
+    }
+
+    #[test]
+    fn capabilities_advertise_the_apps_extension() {
+        let config = crate::config::Config::default();
+        let transport = crate::transport::from_config(&config);
+        let server = Server::new(config, transport);
+        let info = AcheService::new(Arc::new(server)).get_info();
+        assert!(info.capabilities.tools.is_some(), "tools capability kept");
+        assert!(
+            info.capabilities.resources.is_some(),
+            "resources capability added"
+        );
+        let extensions = info.capabilities.extensions.expect("extensions advertised");
+        let ui = extensions
+            .get(app::UI_EXTENSION_ID)
+            .expect("Apps extension advertised");
+        assert_eq!(ui["mimeTypes"], serde_json::json!([app::APP_MIME_TYPE]));
+    }
+
+    #[test]
+    fn ache_devices_definition_carries_the_apps_link() {
+        let tools = build_tools();
+        let devices = tools
+            .iter()
+            .find(|tool| tool.name == "ache_devices")
+            .expect("ache_devices served");
+        let meta = devices.meta.as_ref().expect("Apps _meta on ache_devices");
+        assert_eq!(
+            meta.get("ui").and_then(|ui| ui.get("resourceUri")),
+            Some(&serde_json::json!(app::STATUS_BOARD_URI))
+        );
+        let others: Vec<_> = tools
+            .iter()
+            .filter(|tool| tool.name != "ache_devices" && tool.meta.is_some())
+            .collect();
+        assert!(others.is_empty(), "only the backing tool carries the link");
     }
 
     #[test]

@@ -8,7 +8,8 @@
 //! answered every malformed line with the baseline's exact error
 //! frames. This guard restores that contract at the byte level: it
 //! classifies each client line, forwards only `server/discover`,
-//! `tools/list`, and shape-valid `tools/call` frames to the SDK over
+//! `tools/list`, `resources/list`, and shape-valid `tools/call` /
+//! `resources/read` frames to the SDK over
 //! a duplex, and answers everything else itself with the baseline's
 //! codes and messages (legacy `initialize` gets the typed modern-era
 //! refusal, -32022).
@@ -207,8 +208,9 @@ fn classify(line: &[u8]) -> Verdict {
         // answered it, and never reaches the SDK (whose handler
         // would refuse it once the session is established).
         "ping" => Verdict::Reply(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
-        "server/discover" | "tools/list" => Verdict::Forward,
+        "server/discover" | "tools/list" | "resources/list" => Verdict::Forward,
         "tools/call" => classify_call(id, object.get("params")),
+        "resources/read" => classify_read(id, object.get("params")),
         _ => Verdict::Reply(error_frame(
             id,
             METHOD_NOT_FOUND,
@@ -245,6 +247,29 @@ fn classify_call(id: Value, params: Option<&Value>) -> Verdict {
             id,
             INVALID_PARAMS,
             "arguments must be an object",
+        )),
+    }
+}
+
+/// Shape checks for `resources/read` (the MCP Apps pilot's
+/// enabling fix, SEP-1865): a missing or non-string `uri` is
+/// refused here with the baseline `-32602`; a well-shaped read is
+/// forwarded to the service handler, which owns the unknown-URI
+/// refusal.
+fn classify_read(id: Value, params: Option<&Value>) -> Verdict {
+    let Some(params) = params.and_then(Value::as_object) else {
+        return Verdict::Reply(error_frame(
+            id,
+            INVALID_PARAMS,
+            "resources/read requires a uri",
+        ));
+    };
+    match params.get("uri") {
+        Some(Value::String(_)) => Verdict::Forward,
+        _ => Verdict::Reply(error_frame(
+            id,
+            INVALID_PARAMS,
+            "resources/read requires a uri",
         )),
     }
 }
@@ -549,8 +574,26 @@ mod tests {
             r#"{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"lovense_stop"}}"#,
             r#"{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"lovense_stop","arguments":null}}"#,
             r#"{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"lovense_stop","arguments":{}}}"#,
+            r#"{"jsonrpc":"2.0","id":6,"method":"resources/list","params":{"_meta":{}}}"#,
+            r#"{"jsonrpc":"2.0","id":7,"method":"resources/read","params":{"uri":"ui://ache/status-board"}}"#,
         ] {
             assert_eq!(classify(line.as_bytes()), Verdict::Forward, "{line}");
+        }
+    }
+
+    #[test]
+    fn malformed_reads_are_refused_at_the_guard() {
+        for line in [
+            r#"{"jsonrpc":"2.0","id":1,"method":"resources/read","params":{}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"resources/read"}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"resources/read","params":{"uri":7}}"#,
+        ] {
+            let frame = reply(line);
+            assert_eq!(frame["error"]["code"], INVALID_PARAMS, "{line}");
+            assert_eq!(
+                frame["error"]["message"], "resources/read requires a uri",
+                "{line}"
+            );
         }
     }
 
@@ -567,9 +610,9 @@ mod tests {
 
     #[test]
     fn unknown_methods_get_the_baseline_wording() {
-        let frame = reply(r#"{"jsonrpc":"2.0","id":1,"method":"resources/list"}"#);
+        let frame = reply(r#"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#);
         assert_eq!(frame["error"]["code"], METHOD_NOT_FOUND);
-        assert_eq!(frame["error"]["message"], "unknown method `resources/list`");
+        assert_eq!(frame["error"]["message"], "unknown method `prompts/list`");
     }
 
     #[test]

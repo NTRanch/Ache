@@ -600,6 +600,36 @@ impl Server {
         })
     }
 
+    /// The MCP Apps status board's snapshot (SEP-1865): the same
+    /// read-only state the status tools serve, gathered at read
+    /// time for `app::render_board`. Read-only in shape — it arms
+    /// nothing and causes no output; a provider that cannot
+    /// enumerate contributes its typed error as data, exactly as
+    /// `ache_devices` reports it, and the board renders that
+    /// honestly instead of failing the read.
+    pub(crate) fn app_snapshot(&self) -> Value {
+        let devices = match self.devices() {
+            Ok(value) => value,
+            Err(error) => error.to_json(),
+        };
+        let toys = match self.toys() {
+            Ok(value) => value,
+            Err(error) => error.to_json(),
+        };
+        let library = self.library.lock().unwrap();
+        json!({
+            "status": self.status(),
+            "devices": devices,
+            "toys": toys,
+            "library": {
+                "patterns": library.patterns.keys().collect::<Vec<_>>(),
+                "packs": library.packs.keys().collect::<Vec<_>>(),
+                "automations": library.automations.keys().collect::<Vec<_>>(),
+                "sessions": library.sessions.keys().collect::<Vec<_>>(),
+            },
+        })
+    }
+
     fn toys(&self) -> Result<Value, AcheError> {
         // The provider applies the config gate first, so a real
         // transport without a host never reaches any transport,
@@ -2593,6 +2623,7 @@ pub(crate) fn tool_list() -> Value {
                 fails only when no provider could enumerate. Discovery is safe \
                 while disarmed and arms nothing.",
             "inputSchema": no_arguments.clone(),
+            "_meta": {"ui": {"resourceUri": "ui://ache/status-board"}},
             "annotations": {
                 "title": "All devices (unified)",
                 "readOnlyHint": true,
