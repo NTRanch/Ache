@@ -203,6 +203,19 @@ struct ProgramStart {
     session: Arc<CompiledSession>,
 }
 
+/// The spec selectors of one program start: a loaded session,
+/// or one pattern / pack on one device, optionally narrowed to
+/// a single function. Which combinations are live is
+/// `program_run`'s to refuse; the struct only carries the five
+/// picks from a call's arguments to the start, as one value.
+struct ProgramSpec<'a> {
+    session: Option<&'a str>,
+    pattern: Option<&'a str>,
+    pack: Option<&'a str>,
+    device: Option<&'a str>,
+    function: Option<&'a str>,
+}
+
 /// A task's binding to one program run (SEP-2663): the run, its
 /// session, and the start value the synchronous surface answered.
 /// The task store reads the run's terminal classification off
@@ -450,6 +463,15 @@ impl Server {
     /// A tool call is a sign of life: fire the watchdog first if the
     /// window already elapsed in silence, then count this call as
     /// the latest heartbeat.
+    // `#[allow(dead_code)]`: dead in the plain lib target only —
+    // every in-crate caller is the test battery, which drives the
+    // historical unreceipted path through this handle. Production
+    // dispatch enters via `dispatch_call_receipted` with the
+    // session's negotiated flag. Not gated to test builds: the
+    // gate-invariant battery delimits this file's production code
+    // by the test-module marker, which must stay below the
+    // battery it protects.
+    #[allow(dead_code)]
     pub(crate) fn dispatch_call(
         &self,
         name: &str,
@@ -479,10 +501,8 @@ impl Server {
             Err(CallError::Operational(error)) => Ok(tool_result(&error.to_json(), true)),
             Err(CallError::Protocol(code, message)) => Err((code, message)),
         };
-        if receipt_negotiated {
-            if let Ok(value) = result.as_mut() {
-                self.attach_receipt(value, draft);
-            }
+        if receipt_negotiated && let Ok(value) = result.as_mut() {
+            self.attach_receipt(value, draft);
         }
         result
     }
@@ -520,11 +540,13 @@ impl Server {
         let device = pick("device")?;
         let function = pick("function")?;
         match self.program_run(
-            session.as_deref(),
-            pattern.as_deref(),
-            pack.as_deref(),
-            device.as_deref(),
-            function.as_deref(),
+            ProgramSpec {
+                session: session.as_deref(),
+                pattern: pattern.as_deref(),
+                pack: pack.as_deref(),
+                device: device.as_deref(),
+                function: function.as_deref(),
+            },
             &Value::Object(args),
             draft,
         ) {
@@ -585,11 +607,13 @@ impl Server {
                 let pick = |name: &str| optional_string(&args, name);
                 Ok(self
                     .program_run(
-                        pick("session")?.as_deref(),
-                        pick("pattern")?.as_deref(),
-                        pick("pack")?.as_deref(),
-                        pick("device")?.as_deref(),
-                        pick("function")?.as_deref(),
+                        ProgramSpec {
+                            session: pick("session")?.as_deref(),
+                            pattern: pick("pattern")?.as_deref(),
+                            pack: pick("pack")?.as_deref(),
+                            device: pick("device")?.as_deref(),
+                            function: pick("function")?.as_deref(),
+                        },
                         &Value::Object(args.clone()),
                         draft,
                     )?
@@ -1474,14 +1498,17 @@ impl Server {
     /// compile failure, busy) record none — no decision was made.
     fn program_run(
         &self,
-        session: Option<&str>,
-        pattern: Option<&str>,
-        pack: Option<&str>,
-        device: Option<&str>,
-        function: Option<&str>,
+        selectors: ProgramSpec<'_>,
         arguments: &Value,
         draft: &mut Option<ReceiptDraft>,
     ) -> Result<ProgramStart, AcheError> {
+        let ProgramSpec {
+            session,
+            pattern,
+            pack,
+            device,
+            function,
+        } = selectors;
         let refuse = |m: String| Err(AcheError::new(ErrorCode::RequestInvalid, m));
         let spec = {
             let library = self.library.lock().unwrap();

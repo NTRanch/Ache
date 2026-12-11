@@ -246,7 +246,13 @@ impl ReceiptIssuer {
         ))
     }
 
+    // `#[allow(dead_code)]`: dead in the plain lib target only —
+    // the in-crate callers are the receipt battery. The method is
+    // half of the extension's shipped verification surface: a
+    // third-party verifier takes these keys and calls
+    // `verify_receipt` (docs/ACHE-RECEIPT-EXTENSION.md §9).
     /// The public keys receipts under this signer verify against.
+    #[allow(dead_code)]
     pub fn verifying_keys(&self) -> &ReceiptVerifyingKeys {
         &self.keys
     }
@@ -305,6 +311,11 @@ fn canonical_receipt(draft: &ReceiptDraft, issued_at: u64, signer_fingerprint: &
 /// covered fields, in canonical order, signatures excluded.
 /// Extra fields a receipt carries are not covered and are
 /// dropped here — they cannot smuggle meaning past the signature.
+//
+// `#[allow(dead_code)]`: the sole caller is `verify_receipt`,
+// the public verifier entry point below — dead in the plain
+// lib target for the same reason it is.
+#[allow(dead_code)]
 fn canonical_of(receipt: &Value) -> Option<Value> {
     let field = |name: &str| receipt.get(name).cloned();
     Some(json!({
@@ -328,6 +339,13 @@ fn canonical_of(receipt: &Value) -> Option<Value> {
 /// no transcript, no log, no trust in the presenter. Returns
 /// `false` for a malformed receipt, a receipt naming another
 /// signer, or either signature failing.
+//
+// `#[allow(dead_code)]`: dead in the plain lib target only —
+// the in-crate callers are the receipt battery. This is the
+// extension's shipped third-party verification entry point
+// (docs/ACHE-RECEIPT-EXTENSION.md §9); its callers live
+// outside this crate by design.
+#[allow(dead_code)]
 pub fn verify_receipt(receipt: &Value, keys: &ReceiptVerifyingKeys) -> bool {
     if receipt.get("signer").and_then(Value::as_str) != Some(keys.fingerprint.as_str()) {
         return false;

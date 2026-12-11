@@ -164,9 +164,7 @@ impl ServerHandler for AcheService {
         if request.name == PROGRAM_RUN_TOOL && tasks_negotiated {
             return self.call_program_run_task(request, &context).await;
         }
-        let receipt_negotiated = capabilities
-            .as_ref()
-            .is_some_and(|declared| receipt::negotiated(declared));
+        let receipt_negotiated = capabilities.as_ref().is_some_and(receipt::negotiated);
         let name = request.name.into_owned();
         let arguments = request.arguments.map(Value::Object);
         let server = Arc::clone(&self.server);
@@ -279,7 +277,7 @@ impl AcheService {
             .meta
             .client_capabilities()
             .as_ref()
-            .is_some_and(|declared| receipt::negotiated(declared));
+            .is_some_and(receipt::negotiated);
         let arguments = request.arguments.map(Value::Object);
         let server = Arc::clone(&self.server);
         let tasks = Arc::clone(&self.tasks);
@@ -291,12 +289,12 @@ impl AcheService {
                 Ok(binding) => match tasks.create(binding) {
                     Ok(task) => {
                         let mut created = CreateTaskResult::new(task);
-                        if receipt_negotiated {
-                            if let Some(receipt) = server.issue_receipt(draft.as_ref()) {
-                                let mut meta = serde_json::Map::new();
-                                meta.insert(receipt::EXTENSION_ID.to_string(), receipt);
-                                created = created.with_meta(MetaObject(meta));
-                            }
+                        if receipt_negotiated
+                            && let Some(receipt) = server.issue_receipt(draft.as_ref())
+                        {
+                            let mut meta = serde_json::Map::new();
+                            meta.insert(receipt::EXTENSION_ID.to_string(), receipt);
+                            created = created.with_meta(MetaObject(meta));
                         }
                         TaskStart::Created(created)
                     }
