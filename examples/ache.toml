@@ -47,6 +47,27 @@ enabled = true
 # 100..=10000.
 scan_ms = 1500
 
+[intiface]
+# Whether the Intiface client provider runs: a websocket client
+# to an EXTERNAL Intiface instance (Engine or Central). Opt-in:
+# off by default; the embedded [buttplug] provider remains the
+# default Buttplug route.
+enabled = false
+
+# Which Intiface flavour the operator runs. Valid: "engine"
+# (IntifaceEngine = 0) | "central" (IntifaceCentral = 1). Both
+# are the same websocket client contract.
+kind = "engine"
+
+# The Intiface instance's host: a bare hostname or IPv4 address
+# (no scheme, path, or port). Host and port are always
+# configuration, never constants.
+host = "127.0.0.1"
+
+# The Intiface instance's websocket port, 1..=65535. The client
+# connects to ws://<host>:<port>/buttplug. Default 62346.
+port = 62346
+
 [server_api]
 # Whether the Lovense Server API (cloud) provider runs. Opt-in:
 # off by default; the local routes remain the default.
@@ -237,3 +258,14 @@ webhook_id_pass_entry = "xtoys/webhook-id"
 # # For an unmapped name: must be absent — the gate refuses it
 # # by name.
 # max = 20
+
+# The custom-BLE JoyAndAccelerometer provider (#257). Off by default;
+# the defaults below are the measured contract values.
+[joy]
+enabled = false
+# device_name = "JoyAndAccelerometer"
+# service_uuid = "40f2b352-5eb0-11ed-9b6a-0242ac120002"
+# notify_uuid = "40f2b6e0-5eb0-11ed-9b6a-0242ac120002"
+# write_uuid = "40f2b8f2-5eb0-11ed-9b6a-0242ac120002"
+# mtu = 185
+# rssi_poll_ms = 2000

@@ -52,6 +52,31 @@ disagree, the code is right and this page is a bug.
 | `enabled` | boolean | `true` | Whether the embedded, in-process Buttplug provider runs at all. On by default: the unified server serves both the Lovense and Buttplug providers unless told otherwise. Only the BLE and USB-serial hardware managers are wired; the websocket-server manager is deliberately not (it would open a listening socket). |
 | `scan_ms` | integer | `1500` | How long one Buttplug discovery scan listens, in milliseconds, 100..=10000. |
 
+## `[intiface]` — the Intiface client provider (opt-in, #251)
+
+A websocket **client** to an external Intiface instance the
+operator runs — a different shape from the embedded `[buttplug]`
+provider, which runs a Buttplug server in-process. Opt-in and
+off by default; the embedded provider remains the default
+Buttplug route. The measured contract (specification of record:
+the #251 cleanroom RECORD §3/§6): the client connects to
+`ws://<host>:<port>/buttplug`, commands are throttled to one per
+150 ms (`TimeBetweenCommands`; stop is never throttled), and
+gate-approved strengths are converted at the transport layer as
+percent → scalar /100 capped at 0.99 — ache's ceiling refusal
+governs first, so the cap never clamps a refused request.
+Vibrate and Rotate are separate channels; a peer-reported
+nipple channel is carried unmapped (`max: null`) and refused by
+name, never folded into a motor modality. No credentials exist
+on this route.
+
+| Option | Type | Default | Controls |
+| --- | --- | --- | --- |
+| `enabled` | boolean | `false` | Whether the Intiface client provider runs at all. With `false` the provider is inert. |
+| `kind` | string | `"engine"` | Which Intiface flavour the operator runs: `"engine"` (IntifaceEngine = 0) or `"central"` (IntifaceCentral = 1). Both are the same websocket client contract. Any other value refuses the config. |
+| `host` | string | `"127.0.0.1"` | The Intiface instance's host: a bare hostname or IPv4 address (no scheme, path, or port); empty refuses the config. Host and port are always configuration, never constants. |
+| `port` | integer | `62346` | The Intiface instance's websocket port, 1..=65535. 62346 is the measured default value only. |
+
 ## `[server_api]` — the Lovense Server API provider (opt-in)
 
 The cloud route: commands relayed through Lovense's cloud with a
@@ -224,6 +249,31 @@ feature's API maximum.
 | --- | --- | --- | --- |
 | `feature` | string | *(required)* | The capability's name, 1..=64 bytes. Either a unified gate feature name (mapped — see `max`) or a provider-native name carried unmapped. Declaring the same feature twice for one device refuses the config. |
 | `max` | integer | *(see text)* | For a gate feature (`Vibrate` 20, `Rotate` 20, `Pump` 3, `Thrusting` 20, `Fingering` 20, `Suction` 20, `Depth` 3, `Stroke` 100, `Oscillate` 20, `All` 20 — the number is that feature's API maximum): **required**, 1..=the feature's API maximum, on the unified scale. For a name outside the gate's vocabulary — an electrical modality above all — `max` must be **absent**: the capability is carried unmapped, the gate refuses it by name, and it is never folded into a motor modality. |
+
+## `[joy]` — the custom-BLE `JoyAndAccelerometer` provider (#257)
+
+The measured custom-BLE contract (ESP32 peripheral advertising
+`JoyAndAccelerometer`), landed 2026-12-06 in `mcp/src/provider_joy.rs`.
+Off by default. Output is a 2-byte frame [vibration, LED] written only
+when a byte changed; the vibration byte is the gate-approved Vibrate
+strength converted through the measured peak-hold / decay x0.88 codec.
+LED is not a gate-vocabulary feature: it is carried as device data
+(unmapped, refused by name) and held off — the measured LED formula is
+game state ache does not have. The accelerometer channel is likewise
+carried unmapped (an input; its measured decode and drive mapping are
+pure input-side data in `provider_joy`). No credentials exist in this
+contract and none can be named here. Over-the-air transport is
+HELD-UNTESTED: no physical peripheral exists in the estate.
+
+| Option | Type | Default | Controls |
+| --- | --- | --- | --- |
+| `enabled` | boolean | `false` | Whether the Joy provider runs at all. |
+| `device_name` | string | `"JoyAndAccelerometer"` | Advertised device name scanned for. |
+| `service_uuid` | string | `"40f2b352-5eb0-11ed-9b6a-0242ac120002"` | GATT service UUID. |
+| `notify_uuid` | string | `"40f2b6e0-5eb0-11ed-9b6a-0242ac120002"` | Subscribe/read characteristic (device->ache). |
+| `write_uuid` | string | `"40f2b8f2-5eb0-11ed-9b6a-0242ac120002"` | Write characteristic (ache->device). |
+| `mtu` | integer | `185` | MTU to request, 23..=517. |
+| `rssi_poll_ms` | integer | `2000` | RSSI poll interval, 100..=60000 ms. |
 
 ## Companion environment (not server configuration)
 

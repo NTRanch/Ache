@@ -52,6 +52,15 @@ pub const XTOYS_SLUG_BYTES_MAX: usize = 64;
 /// Longest DNS name, in bytes.
 pub const HOST_BYTES_MAX: usize = 253;
 pub const PORT_DEFAULT: u16 = 20010;
+/// Default port of an external Intiface instance for the
+/// `[intiface]` client provider (#251 landing, Owner decision 66,
+/// 2026-12-06): the measured default from the specification of
+/// record. A DEFAULT only — host and port are always
+/// configuration, never constants: the instance's port moves.
+pub const INTIFACE_PORT_DEFAULT: u16 = 62346;
+/// Default host of an external Intiface instance, as measured
+/// (the connection URL is built on 127.0.0.1).
+pub const INTIFACE_HOST_DEFAULT: &str = "127.0.0.1";
 pub const WATCHDOG_SECS_DEFAULT: u8 = 5;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -106,6 +115,130 @@ pub struct Config {
     /// profiles bound to units by `[[ble.device]]` declarations.
     /// Off by default — an enrolled fleet is an explicit opt-in.
     pub ble: BleConfig,
+    /// The Intiface client provider (#251 landing): a websocket
+    /// client to an EXTERNAL Intiface instance. Off by default —
+    /// the embedded Buttplug provider remains the default
+    /// Buttplug route.
+    pub intiface: IntifaceConfig,
+    /// The custom-BLE `JoyAndAccelerometer` provider (#257).
+    /// Off by default.
+    pub joy: JoyConfig,
+}
+
+/// The `[intiface]` section, validated: the Intiface client
+/// provider's posture and target. The measured contract (RECORD
+/// §3/§6 of the #251 specification of record): the client
+/// connects to `ws://<host>:<port>/buttplug`; the client kind is
+/// `IntifaceEngine = 0` or `IntifaceCentral = 1`, naming which
+/// Intiface flavour the operator runs — both are the same
+/// websocket client contract. Host and port are configuration,
+/// never constants; 62346 is only the default port value.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct IntifaceConfig {
+    /// Whether the provider runs at all. Default OFF: an external
+    /// Intiface is an explicit operator opt-in.
+    pub enabled: bool,
+    /// Which Intiface flavour the operator runs.
+    pub kind: IntifaceClientKind,
+    /// The Intiface instance's host (bare hostname or IPv4).
+    pub host: String,
+    /// The Intiface instance's websocket port, 1..=65535.
+    pub port: u16,
+}
+
+impl Default for IntifaceConfig {
+    fn default() -> IntifaceConfig {
+        IntifaceConfig {
+            enabled: false,
+            kind: IntifaceClientKind::Engine,
+            host: INTIFACE_HOST_DEFAULT.to_string(),
+            port: INTIFACE_PORT_DEFAULT,
+        }
+    }
+}
+
+/// The dual Intiface client kinds, with the measured enum
+/// discriminants of the specification of record:
+/// `IntifaceEngine = 0`, `IntifaceCentral = 1`.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum IntifaceClientKind {
+    Engine,
+    Central,
+}
+
+impl IntifaceClientKind {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            IntifaceClientKind::Engine => "engine",
+            IntifaceClientKind::Central => "central",
+        }
+    }
+
+    /// The measured discriminant: Engine = 0, Central = 1.
+    pub fn discriminant(self) -> u8 {
+        match self {
+            IntifaceClientKind::Engine => 0,
+            IntifaceClientKind::Central => 1,
+        }
+    }
+
+    pub fn parse(text: &str) -> Option<IntifaceClientKind> {
+        match text {
+            "engine" => Some(IntifaceClientKind::Engine),
+            "central" => Some(IntifaceClientKind::Central),
+            _ => None,
+        }
+    }
+}
+
+/// The `[joy]` section, validated: the custom-BLE
+/// `JoyAndAccelerometer` provider's posture and contract data
+/// (#257 landing, 2026-12-06). Off by default. The device name
+/// and UUIDs are config data whose defaults are the measured
+/// values of record (`provider_joy`); no credential can be named
+/// here — this contract has none, and an unknown key (a stray
+/// token above all) refuses the whole config.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JoyConfig {
+    /// Whether the provider runs at all. Default OFF.
+    pub enabled: bool,
+    /// Advertised device name scanned for.
+    pub device_name: String,
+    /// GATT service UUID.
+    pub service_uuid: String,
+    /// Subscribe/read characteristic UUID (device->ache).
+    pub notify_uuid: String,
+    /// Write characteristic UUID (ache->device).
+    pub write_uuid: String,
+    /// MTU to request, 23..=517 (measured default 185).
+    pub mtu: u16,
+    /// RSSI poll interval, ms (measured default 2000).
+    pub rssi_poll_ms: u32,
+}
+
+impl Default for JoyConfig {
+    fn default() -> JoyConfig {
+        JoyConfig {
+            enabled: false,
+            device_name: "JoyAndAccelerometer".to_string(),
+            service_uuid: "40f2b352-5eb0-11ed-9b6a-0242ac120002".to_string(),
+            notify_uuid: "40f2b6e0-5eb0-11ed-9b6a-0242ac120002".to_string(),
+            write_uuid: "40f2b8f2-5eb0-11ed-9b6a-0242ac120002".to_string(),
+            mtu: 185,
+            rssi_poll_ms: 2000,
+        }
+    }
+}
+
+impl JoyConfig {
+    /// The measured defaults with the provider enabled (tests and
+    /// operator wiring that builds the config in code).
+    pub fn default_enabled() -> JoyConfig {
+        JoyConfig {
+            enabled: true,
+            ..JoyConfig::default()
+        }
+    }
 }
 
 /// The `[xtoys]` section, validated: the XToys webhook provider's
@@ -280,6 +413,8 @@ impl Default for Config {
             tcode: TcodeConfig::default(),
             xtoys: XtoysConfig::default(),
             ble: BleConfig::default(),
+            intiface: IntifaceConfig::default(),
+            joy: JoyConfig::default(),
         }
     }
 }
@@ -302,6 +437,8 @@ struct RawConfig {
     tcode: Option<RawTcode>,
     xtoys: Option<RawXtoys>,
     ble: Option<RawBle>,
+    intiface: Option<RawIntiface>,
+    joy: Option<RawJoy>,
 }
 
 /// The `[rumble]` section: the `ache.rumble/v1` input. Sources and
@@ -631,6 +768,74 @@ struct RawBleChannel {
     ceiling: Option<i64>,
 }
 
+/// The `[joy]` section. Same fail-closed discipline.
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawJoy {
+    enabled: Option<bool>,
+    device_name: Option<String>,
+    service_uuid: Option<String>,
+    notify_uuid: Option<String>,
+    write_uuid: Option<String>,
+    mtu: Option<i64>,
+    rssi_poll_ms: Option<i64>,
+}
+
+fn validate_uuid(field: &str, value: String) -> Result<String> {
+    let ok = value.len() == 36
+        && value.bytes().enumerate().all(|(i, b)| match i {
+            8 | 13 | 18 | 23 => b == b'-',
+            _ => b.is_ascii_hexdigit(),
+        });
+    if !ok {
+        return invalid(field, format!("`{value}` is not a canonical UUID"));
+    }
+    Ok(value.to_ascii_lowercase())
+}
+
+fn validate_joy(raw: RawJoy) -> Result<JoyConfig> {
+    let defaults = JoyConfig::default();
+    let device_name = match raw.device_name {
+        None => defaults.device_name,
+        Some(name) => {
+            validate_ident("joy.device_name", &name, 64)?;
+            name
+        }
+    };
+    let mtu = match raw.mtu {
+        None => defaults.mtu,
+        Some(mtu) => match u16::try_from(mtu) {
+            Ok(mtu) if (23..=517).contains(&mtu) => mtu,
+            _ => return invalid("joy.mtu", format!("{mtu} is outside 23..=517")),
+        },
+    };
+    let rssi_poll_ms = match raw.rssi_poll_ms {
+        None => defaults.rssi_poll_ms,
+        Some(ms) => match u32::try_from(ms) {
+            Ok(ms) if (100..=60_000).contains(&ms) => ms,
+            _ => return invalid("joy.rssi_poll_ms", format!("{ms} is outside 100..=60000")),
+        },
+    };
+    Ok(JoyConfig {
+        enabled: raw.enabled.unwrap_or(defaults.enabled),
+        device_name,
+        service_uuid: match raw.service_uuid {
+            None => defaults.service_uuid,
+            Some(v) => validate_uuid("joy.service_uuid", v)?,
+        },
+        notify_uuid: match raw.notify_uuid {
+            None => defaults.notify_uuid,
+            Some(v) => validate_uuid("joy.notify_uuid", v)?,
+        },
+        write_uuid: match raw.write_uuid {
+            None => defaults.write_uuid,
+            Some(v) => validate_uuid("joy.write_uuid", v)?,
+        },
+        mtu,
+        rssi_poll_ms,
+    })
+}
+
 /// Validate the `[ble]` section. Structural law only — the
 /// binding-versus-profile law (anchor equality, unknown channels,
 /// widening ceilings) is provider_ble's binding resolution, which
@@ -707,6 +912,54 @@ fn validate_ble(raw: RawBle) -> Result<BleConfig> {
 struct RawButtplug {
     enabled: Option<bool>,
     scan_ms: Option<i64>,
+}
+
+/// The `[intiface]` section: the Intiface client provider's
+/// knobs (#251 landing). Same fail-closed discipline — unknown
+/// keys refuse; there is no credential field at all (the route
+/// is a local websocket to the operator's own Intiface).
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct RawIntiface {
+    enabled: Option<bool>,
+    kind: Option<String>,
+    host: Option<String>,
+    port: Option<i64>,
+}
+
+/// Validate the `[intiface]` section.
+fn validate_intiface(raw: RawIntiface) -> Result<IntifaceConfig> {
+    let defaults = IntifaceConfig::default();
+    let kind = match raw.kind.as_deref() {
+        None => defaults.kind,
+        Some(text) => match IntifaceClientKind::parse(text) {
+            Some(kind) => kind,
+            None => {
+                return invalid(
+                    "intiface.kind",
+                    format!("`{text}` is not engine or central"),
+                );
+            }
+        },
+    };
+    let host = match raw.host {
+        None => defaults.host,
+        Some(host) if !host.is_empty() => validate_host(host)?,
+        Some(_) => return invalid("intiface.host", "must not be empty"),
+    };
+    let port = match raw.port {
+        None => defaults.port,
+        Some(port) => match u16::try_from(port) {
+            Ok(port) if port >= 1 => port,
+            _ => return invalid("intiface.port", format!("{port} is outside 1..=65535")),
+        },
+    };
+    Ok(IntifaceConfig {
+        enabled: raw.enabled.unwrap_or(defaults.enabled),
+        kind,
+        host,
+        port,
+    })
 }
 
 /// The `[server_api]` section: the Server API provider's knobs
@@ -868,6 +1121,14 @@ impl Config {
             ble: match raw.ble {
                 None => BleConfig::default(),
                 Some(section) => validate_ble(section)?,
+            },
+            intiface: match raw.intiface {
+                None => IntifaceConfig::default(),
+                Some(section) => validate_intiface(section)?,
+            },
+            joy: match raw.joy {
+                None => JoyConfig::default(),
+                Some(section) => validate_joy(section)?,
             },
         })
     }
@@ -1509,6 +1770,64 @@ mod tests {
     }
 
     #[test]
+    fn intiface_section_defaults_off_with_measured_defaults() {
+        let config = Config::default();
+        assert!(
+            !config.intiface.enabled,
+            "the client provider is off by default"
+        );
+        assert_eq!(config.intiface.kind, IntifaceClientKind::Engine);
+        assert_eq!(config.intiface.kind.discriminant(), 0);
+        assert_eq!(config.intiface.host, "127.0.0.1");
+        assert_eq!(config.intiface.port, 62346);
+        let config = Config::from_toml_str("[intiface]\n").unwrap();
+        assert!(!config.intiface.enabled, "an empty section stays off");
+        assert_eq!(config.intiface.port, INTIFACE_PORT_DEFAULT);
+    }
+
+    #[test]
+    fn intiface_section_parses_kind_host_and_port() {
+        let config = Config::from_toml_str(
+            "[intiface]\nenabled = true\nkind = \"central\"\nhost = \"192.168.1.20\"\nport = 12345\n",
+        )
+        .unwrap();
+        assert!(config.intiface.enabled);
+        assert_eq!(config.intiface.kind, IntifaceClientKind::Central);
+        assert_eq!(config.intiface.kind.discriminant(), 1);
+        assert_eq!(config.intiface.host, "192.168.1.20");
+        assert_eq!(config.intiface.port, 12345);
+    }
+
+    #[test]
+    fn intiface_section_is_fail_closed() {
+        assert_eq!(
+            refused("[intiface]\ntoken = \"x\"").code,
+            crate::error::ErrorCode::ConfigInvalid,
+            "an unknown key (a credential above all) refuses the config"
+        );
+        assert!(
+            refused("[intiface]\nkind = \"desktop\"")
+                .message
+                .contains("intiface.kind")
+        );
+        assert!(
+            refused("[intiface]\nport = 0")
+                .message
+                .contains("intiface.port")
+        );
+        assert!(
+            refused("[intiface]\nport = 65536")
+                .message
+                .contains("intiface.port")
+        );
+        assert!(
+            refused("[intiface]\nhost = \"\"")
+                .message
+                .contains("intiface.host")
+        );
+    }
+
+    #[test]
     fn buttplug_section_is_fail_closed_too() {
         // Unknown keys inside the section refuse, exactly like the top
         // level — a stray credential-shaped key has nowhere to hide.
@@ -2013,5 +2332,34 @@ threshold_percent = 75
             }
         }
         assert_eq!(seen, 5, "five adapter profiles ship");
+    }
+}
+
+#[cfg(test)]
+mod joy_config_tests {
+    use super::*;
+
+    #[test]
+    fn joy_defaults_are_the_measured_contract() {
+        let config = Config::default();
+        assert!(!config.joy.enabled, "joy is off by default");
+        assert_eq!(config.joy.device_name, crate::provider_joy::DEVICE_NAME);
+        assert_eq!(config.joy.service_uuid, crate::provider_joy::SERVICE_UUID);
+        assert_eq!(config.joy.notify_uuid, crate::provider_joy::NOTIFY_UUID);
+        assert_eq!(config.joy.write_uuid, crate::provider_joy::WRITE_UUID);
+        assert_eq!(config.joy.mtu, crate::provider_joy::MTU);
+        assert_eq!(config.joy.rssi_poll_ms, 2000);
+    }
+
+    #[test]
+    fn joy_section_parses_and_unknown_keys_refuse() {
+        let config = Config::from_toml_str("[joy]\nenabled = true\n").unwrap();
+        assert!(config.joy.enabled);
+        assert_eq!(config.joy.device_name, "JoyAndAccelerometer");
+        // Unknown keys refuse the whole config (a credential-shaped
+        // key above all: this contract has no credentials).
+        assert!(Config::from_toml_str("[joy]\nenabled = true\ntoken = \"x\"\n").is_err());
+        assert!(Config::from_toml_str("[joy]\nmtu = 9999\n").is_err());
+        assert!(Config::from_toml_str("[joy]\nservice_uuid = \"nope\"\n").is_err());
     }
 }

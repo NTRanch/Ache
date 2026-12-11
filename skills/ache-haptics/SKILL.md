@@ -8,7 +8,7 @@ description: >-
   (lovense_status, lovense_arm, lovense_function, lovense_pattern,
   lovense_preset, lovense_stop, ache_devices, ache_program_*,
   ache_score_start, ache_pairing), when configuring the server
-  (ACHE_MCP_CONFIG, the 42 TOML options), when building or testing
+  (ACHE_MCP_CONFIG, the 46 TOML options), when building or testing
   it, or whenever its safety contract is in question: master-off by
   default, the pure decide() gate, over-ceiling refusal (never
   clamping), synchronous stop, and the heartbeat watchdog.
@@ -201,7 +201,7 @@ JSON-RPC error. Know the safety-relevant codes: `not_armed`,
    `ache_program_stop` for a program). Stop latches the master
    off; the next session starts from a fresh explicit arm.
 
-## Configuration — `ACHE_MCP_CONFIG`, 42 TOML options
+## Configuration — `ACHE_MCP_CONFIG`, 46 TOML options
 
 Set `ACHE_MCP_CONFIG` to a TOML file (the old
 `LOVENSE_MCP_CONFIG` name is no longer read). Unset, the server
@@ -226,6 +226,11 @@ read those):
   `use_https`, `intensity_ceiling` (default 20), `watchdog_secs`
   (default 5).
 - **`[buttplug]` (2)** — `enabled` (default true), `scan_ms`.
+- **`[intiface]` (4)** — `enabled` (default false), `kind`
+  (`"engine"` = 0 / `"central"` = 1), `host` (default
+  `127.0.0.1`), `port` (default 62346): the Intiface client
+  provider (#251), a websocket client to an external Intiface
+  instance; host and port are configuration, never constants.
 - **`[server_api]` (3)** — `enabled` (default false),
   `token_pass_entry`, `uid_pass_entry` (password-store paths).
 - **`[rumble]` (3 + entries)** — `enabled` (default false),

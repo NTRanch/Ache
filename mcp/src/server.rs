@@ -128,6 +128,14 @@ pub struct Server {
     /// the operator enabled it in config and production wiring
     /// replaced it.
     ble: Arc<dyn DeviceProvider>,
+    /// The Intiface client provider (#251 landing): inert unless
+    /// the operator enabled it in config and production wiring
+    /// replaced it. Inert is its default state in every sense.
+    intiface: Arc<dyn DeviceProvider>,
+    /// The custom-BLE `JoyAndAccelerometer` provider (#257):
+    /// inert unless the operator enabled it in config and
+    /// production wiring replaced it.
+    joy: Arc<dyn DeviceProvider>,
     /// Loaded frozen specs, seeded with the estate library.
     library: Mutex<Library>,
     /// The current (or last) program run.
@@ -261,6 +269,17 @@ impl Server {
                 "ble provider is disabled by configuration \
                  ([ble] enabled = false); local routes remain the default",
             )),
+            intiface: Arc::new(InertProvider::disabled(
+                ProviderId::Intiface,
+                "intiface client provider is disabled by configuration \
+                 ([intiface] enabled = false); the embedded buttplug provider \
+                 remains the default buttplug route",
+            )),
+            joy: Arc::new(InertProvider::disabled(
+                ProviderId::Joy,
+                "joy provider is disabled by configuration \
+                 ([joy] enabled = false); local routes remain the default",
+            )),
             state: Arc::new(Mutex::new(SafetyState::new())),
             output_lock: Arc::new(Mutex::new(())),
             score: Mutex::new(None),
@@ -318,6 +337,20 @@ impl Server {
         self
     }
 
+    /// Wire the Intiface client provider behind the seam (#251).
+    #[must_use]
+    pub fn with_intiface(mut self, intiface: Box<dyn DeviceProvider>) -> Server {
+        self.intiface = Arc::from(intiface);
+        self
+    }
+
+    /// Wire the custom-BLE JoyAndAccelerometer provider (#257).
+    #[must_use]
+    pub fn with_joy(mut self, joy: Box<dyn DeviceProvider>) -> Server {
+        self.joy = Arc::from(joy);
+        self
+    }
+
     fn lock_state(&self) -> MutexGuard<'_, SafetyState> {
         // A poisoned lock only means a thread panicked mid-update; the
         // state value is still coherent, so keep serving.
@@ -337,6 +370,8 @@ impl Server {
             || self.tcode.probe().available
             || self.xtoys.probe().available
             || self.ble.probe().available
+            || self.intiface.probe().available
+            || self.joy.probe().available
     }
 
     fn snapshot(&self) -> crate::decide::GateSnapshot {
@@ -558,6 +593,8 @@ impl Server {
                 "tcode": self.tcode.probe().to_json(),
                 "xtoys": self.xtoys.probe().to_json(),
                 "ble": self.ble.probe().to_json(),
+                "intiface": self.intiface.probe().to_json(),
+                "joy": self.joy.probe().to_json(),
             },
             "server": { "name": SERVER_NAME, "version": SERVER_VERSION },
         })
@@ -597,6 +634,8 @@ impl Server {
             self.tcode.as_ref() as &dyn DeviceProvider,
             self.xtoys.as_ref() as &dyn DeviceProvider,
             self.ble.as_ref() as &dyn DeviceProvider,
+            self.intiface.as_ref() as &dyn DeviceProvider,
+            self.joy.as_ref() as &dyn DeviceProvider,
         ] {
             let probe = provider.probe();
             let mut entry = Map::new();
@@ -684,11 +723,15 @@ impl Server {
             self.xtoys.as_ref()
         } else if id.starts_with("ble:") {
             self.ble.as_ref()
+        } else if id.starts_with("intiface:") {
+            self.intiface.as_ref()
+        } else if id.starts_with("joy:") {
+            self.joy.as_ref()
         } else {
             return Err(AcheError::new(
                 ErrorCode::RequestInvalid,
                 format!(
-                    "device id {id:?} must start with `lovense:`, `buttplug:`, `serverapi:`, `tcode:`, `xtoys:`, or `ble:`"
+                    "device id {id:?} must start with `lovense:`, `buttplug:`, `serverapi:`, `tcode:`, `xtoys:`, `ble:`, `intiface:`, or `joy:`"
                 ),
             ));
         };
@@ -781,7 +824,11 @@ impl Server {
         let tcode = self.tcode.zero();
         let xtoys = self.xtoys.zero();
         let ble = self.ble.zero();
-        match (lovense, buttplug, server_api, tcode, xtoys, ble) {
+        let intiface = self.intiface.zero();
+        let joy = self.joy.zero();
+        match (
+            lovense, buttplug, server_api, tcode, xtoys, ble, intiface, joy,
+        ) {
             (
                 Ok(lovense_sent),
                 Ok(buttplug_sent),
@@ -789,18 +836,24 @@ impl Server {
                 Ok(tcode_sent),
                 Ok(xtoys_sent),
                 Ok(ble_sent),
+                Ok(intiface_sent),
+                Ok(joy_sent),
             ) => Ok(lovense_sent
                 || buttplug_sent
                 || server_api_sent
                 || tcode_sent
                 || xtoys_sent
-                || ble_sent),
-            (Err(error), _, _, _, _, _)
-            | (_, Err(error), _, _, _, _)
-            | (_, _, Err(error), _, _, _)
-            | (_, _, _, Err(error), _, _)
-            | (_, _, _, _, Err(error), _)
-            | (_, _, _, _, _, Err(error)) => {
+                || ble_sent
+                || intiface_sent
+                || joy_sent),
+            (Err(error), _, _, _, _, _, _, _)
+            | (_, Err(error), _, _, _, _, _, _)
+            | (_, _, Err(error), _, _, _, _, _)
+            | (_, _, _, Err(error), _, _, _, _)
+            | (_, _, _, _, Err(error), _, _, _)
+            | (_, _, _, _, _, Err(error), _, _)
+            | (_, _, _, _, _, _, Err(error), _)
+            | (_, _, _, _, _, _, _, Err(error)) => {
                 self.lock_state().on_session_drop();
                 Err(error)
             }
@@ -823,12 +876,16 @@ impl Server {
         let tcode_failed = self.tcode.zero().is_err();
         let xtoys_failed = self.xtoys.zero().is_err();
         let ble_failed = self.ble.zero().is_err();
+        let intiface_failed = self.intiface.zero().is_err();
+        let joy_failed = self.joy.zero().is_err();
         if lovense_failed
             || buttplug_failed
             || server_api_failed
             || tcode_failed
             || xtoys_failed
             || ble_failed
+            || intiface_failed
+            || joy_failed
         {
             self.lock_state().on_session_drop();
         }
@@ -958,6 +1015,32 @@ impl Server {
                     }),
                 )
             }
+            ProviderId::Intiface => {
+                let effective = plan_effective(&plan);
+                self.finish_output(
+                    self.intiface.execute(&plan),
+                    json!({
+                        "sent": true,
+                        "provider": "intiface",
+                        "device": target.id,
+                        "gate": { "decision": "allow", "clamped": clamped },
+                        "effective": effective,
+                    }),
+                )
+            }
+            ProviderId::Joy => {
+                let effective = plan_effective(&plan);
+                self.finish_output(
+                    self.joy.execute(&plan),
+                    json!({
+                        "sent": true,
+                        "provider": "joy",
+                        "device": target.id,
+                        "gate": { "decision": "allow", "clamped": clamped },
+                        "effective": effective,
+                    }),
+                )
+            }
         }
     }
 
@@ -994,7 +1077,9 @@ impl Server {
                     ProviderId::Buttplug
                     | ProviderId::Tcode
                     | ProviderId::Xtoys
-                    | ProviderId::Ble => device.id.clone(),
+                    | ProviderId::Ble
+                    | ProviderId::Intiface
+                    | ProviderId::Joy => device.id.clone(),
                 };
                 targets.push((device.id.clone(), selector, device.caps()));
                 devices.push(device);
@@ -1032,6 +1117,8 @@ impl Server {
                 ProviderId::Tcode => self.tcode.clone(),
                 ProviderId::Xtoys => self.xtoys.clone(),
                 ProviderId::Ble => self.ble.clone(),
+                ProviderId::Intiface => self.intiface.clone(),
+                ProviderId::Joy => self.joy.clone(),
             };
             let run = run.clone();
             let output_lock = self.output_lock.clone();
@@ -1042,6 +1129,8 @@ impl Server {
             let tcode = self.tcode.clone();
             let xtoys = self.xtoys.clone();
             let ble = self.ble.clone();
+            let intiface = self.intiface.clone();
+            let joy = self.joy.clone();
             let rumble = Arc::clone(&self.rumble);
             let rumble_targets = Arc::clone(&self.rumble_targets);
             let game = Arc::clone(&self.game);
@@ -1076,6 +1165,8 @@ impl Server {
                                 let _ = tcode.zero();
                                 let _ = xtoys.zero();
                                 let _ = ble.zero();
+                                let _ = intiface.zero();
+                                let _ = joy.zero();
                                 drain_input_routers(&rumble, &rumble_targets, &game, &game_targets);
                                 return;
                             }
@@ -1116,6 +1207,8 @@ impl Server {
                         let _ = tcode.zero();
                         let _ = xtoys.zero();
                         let _ = ble.zero();
+                        let _ = intiface.zero();
+                        let _ = joy.zero();
                         drain_input_routers(&rumble, &rumble_targets, &game, &game_targets);
                         return;
                     }
@@ -1165,6 +1258,7 @@ impl Server {
             self.buttplug.as_ref() as &dyn DeviceProvider,
             self.server_api.as_ref() as &dyn DeviceProvider,
             self.tcode.as_ref() as &dyn DeviceProvider,
+            self.intiface.as_ref() as &dyn DeviceProvider,
         ]
         .iter()
         .filter_map(|p| p.discover().ok())
@@ -1401,6 +1495,8 @@ impl Server {
             tcode: Arc::clone(&self.tcode),
             xtoys: Arc::clone(&self.xtoys),
             ble: Arc::clone(&self.ble),
+            intiface: Arc::clone(&self.intiface),
+            joy: Arc::clone(&self.joy),
             rumble: Arc::clone(&self.rumble),
             rumble_targets: Arc::clone(&self.rumble_targets),
             game: Arc::clone(&self.game),
@@ -1638,6 +1734,8 @@ impl Server {
             ProviderId::Tcode => self.tcode.execute(&plan),
             ProviderId::Xtoys => self.xtoys.execute(&plan),
             ProviderId::Ble => self.ble.execute(&plan),
+            ProviderId::Intiface => self.intiface.execute(&plan),
+            ProviderId::Joy => self.joy.execute(&plan),
         };
         let allowed = json!({
             "device": output.device,
@@ -1773,6 +1871,8 @@ impl Server {
             ProviderId::Tcode => self.tcode.execute(&plan),
             ProviderId::Xtoys => self.xtoys.execute(&plan),
             ProviderId::Ble => self.ble.execute(&plan),
+            ProviderId::Intiface => self.intiface.execute(&plan),
+            ProviderId::Joy => self.joy.execute(&plan),
         };
         let allowed = json!({
             "device": output.device,
@@ -1865,6 +1965,8 @@ struct ProgramWorker {
     tcode: Arc<TcodeProvider>,
     xtoys: Arc<dyn DeviceProvider>,
     ble: Arc<dyn DeviceProvider>,
+    intiface: Arc<dyn DeviceProvider>,
+    joy: Arc<dyn DeviceProvider>,
     rumble: Arc<Mutex<rumble::Router>>,
     rumble_targets: Arc<Mutex<std::collections::BTreeMap<String, Device>>>,
     game: Arc<Mutex<game::Router>>,
@@ -1959,6 +2061,8 @@ impl ProgramWorker {
             self.tcode.zero().is_err(),
             self.xtoys.zero().is_err(),
             self.ble.zero().is_err(),
+            self.intiface.zero().is_err(),
+            self.joy.zero().is_err(),
         ];
         failed.iter().any(|f| *f)
     }
@@ -1972,6 +2076,8 @@ impl ProgramWorker {
                 ProviderId::Tcode => self.tcode.execute(plan),
                 ProviderId::Xtoys => self.xtoys.execute(plan),
                 ProviderId::Ble => self.ble.execute(plan),
+                ProviderId::Intiface => self.intiface.execute(plan),
+                ProviderId::Joy => self.joy.execute(plan),
             },
             Gated::Axes { frame, .. } => self.tcode.execute_axes(frame),
         }
@@ -2116,9 +2222,12 @@ fn retarget(intent: OutputIntent, device: &Device) -> OutputIntent {
             .strip_prefix("serverapi:")
             .unwrap_or(&device.id)
             .to_string(),
-        ProviderId::Buttplug | ProviderId::Tcode | ProviderId::Xtoys | ProviderId::Ble => {
-            device.id.clone()
-        }
+        ProviderId::Buttplug
+        | ProviderId::Tcode
+        | ProviderId::Xtoys
+        | ProviderId::Ble
+        | ProviderId::Intiface
+        | ProviderId::Joy => device.id.clone(),
     };
     match intent {
         OutputIntent::Function(mut intent) => {
@@ -3732,6 +3841,169 @@ mod tests {
         );
         assert_eq!(ran["command"]["action"], "Vibrate:3");
         assert_eq!(sent.lock().unwrap().len(), 1);
+    }
+
+    // --- intiface client (#251 landing) ----------------------------
+
+    use crate::provider_intiface::{FakeIntifacePeer, IntifaceProvider};
+
+    /// A server with the Intiface client provider wired over the
+    /// fixture peer: two fixture devices, no Intiface instance
+    /// contacted. The Lovense side is the plain mock transport.
+    fn intiface_server() -> (Server, FakeIntifacePeer) {
+        let config = Config::from_toml_str("[intiface]\nenabled = true\n").unwrap();
+        let (provider, fake) = IntifaceProvider::fixture(&config.intiface);
+        let server = Server::new(config, Some(Box::new(MockTransport::new())))
+            .with_intiface(Box::new(provider));
+        (server, fake)
+    }
+
+    fn intiface_sent(fake: &FakeIntifacePeer) -> Vec<Value> {
+        fake.sent_log().lock().unwrap().clone()
+    }
+
+    #[test]
+    fn intiface_is_disabled_by_default() {
+        let (server, ..) = unified();
+        let (status, is_error) = payload(&call(&server, "lovense_status", json!({})));
+        assert!(!is_error);
+        assert_eq!(status["providers"]["intiface"]["state"], "disabled");
+        assert_eq!(status["providers"]["intiface"]["available"], false);
+    }
+
+    #[test]
+    fn intiface_discovery_merges_and_carries_nipple_unmapped() {
+        let (server, _fake) = intiface_server();
+        let (devices, is_error) = payload(&call(&server, "ache_devices", json!({})));
+        assert!(!is_error);
+        assert_eq!(devices["providers"]["intiface"]["count"], 2);
+        let duo = devices["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|d| d["id"] == "intiface:0")
+            .expect("the intiface duo is in unified discovery")
+            .clone();
+        assert_eq!(duo["provider"], "intiface");
+        assert_eq!(duo["capability_source"], "fixture");
+        assert_eq!(duo["diagnostics"]["client_kind"], "engine");
+        assert_eq!(duo["diagnostics"]["client_kind_value"], 0);
+        assert_eq!(duo["diagnostics"]["url"], "ws://127.0.0.1:62346/buttplug");
+        let nipple = duo["capabilities"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .find(|c| c["feature"] == "Nipple")
+            .expect("the nipple channel is carried as data")
+            .clone();
+        assert!(
+            nipple["max"].is_null(),
+            "nipple is carried unmapped: {nipple}"
+        );
+        let (status, _) = payload(&call(&server, "lovense_status", json!({})));
+        assert_eq!(status["providers"]["intiface"]["state"], "ready");
+        assert_eq!(status["providers"]["intiface"]["available"], true);
+    }
+
+    #[test]
+    fn intiface_gated_function_executes_the_plan_with_the_measured_scalar() {
+        let (server, fake) = intiface_server();
+        // PLANTED CONTROL (b): while disarmed, the gate refuses and
+        // nothing reaches the transport.
+        let args =
+            json!({"feature": "Vibrate", "strength": 10, "time_sec": 5, "device": "intiface:0"});
+        let (error, is_error) = payload(&call(&server, "lovense_function", args.clone()));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "not_armed");
+        assert!(
+            intiface_sent(&fake).is_empty(),
+            "a disarmed command reaches nothing"
+        );
+        arm(&server);
+        let (ran, is_error) = payload(&call(&server, "lovense_function", args));
+        assert!(!is_error, "{ran}");
+        assert_eq!(ran["provider"], "intiface");
+        assert_eq!(ran["device"], "intiface:0");
+        let messages = intiface_sent(&fake);
+        assert_eq!(messages.len(), 1);
+        // Unified strength 10 is 50 percent; the measured transport
+        // conversion sends scalar 0.5.
+        assert_eq!(
+            messages[0]["ScalarCmd"]["Scalars"][0]["Scalar"]
+                .as_f64()
+                .unwrap(),
+            0.5
+        );
+    }
+
+    #[test]
+    fn intiface_over_ceiling_is_refused_and_nothing_reaches_the_transport() {
+        // PLANTED CONTROL (a): an over-ceiling request through this
+        // provider is REFUSED with over_ceiling by the gate — the
+        // transport's 0.99 cap never gets to act as a clamp.
+        let (server, fake) = intiface_server();
+        arm(&server);
+        let args =
+            json!({"feature": "Vibrate", "strength": 25, "time_sec": 5, "device": "intiface:0"});
+        let (error, is_error) = payload(&call(&server, "lovense_function", args));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "over_ceiling");
+        assert!(
+            intiface_sent(&fake).is_empty(),
+            "an over-ceiling request reaches nothing"
+        );
+    }
+
+    #[test]
+    fn intiface_throttle_refuses_a_fast_second_command_and_stop_passes_at_once() {
+        // PLANTED CONTROL (c): the measured 150 ms throttle. The
+        // second command inside the window is refused at the
+        // transport layer; a stop passes immediately regardless.
+        let (server, fake) = intiface_server();
+        arm(&server);
+        let args =
+            json!({"feature": "Vibrate", "strength": 10, "time_sec": 30, "device": "intiface:0"});
+        let (ran, is_error) = payload(&call(&server, "lovense_function", args.clone()));
+        assert!(!is_error, "{ran}");
+        assert_eq!(intiface_sent(&fake).len(), 1);
+        let (error, is_error) = payload(&call(&server, "lovense_function", args));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "request_invalid");
+        assert!(
+            error["error"]["message"]
+                .as_str()
+                .unwrap()
+                .contains("throttled"),
+            "{error}"
+        );
+        // No second ScalarCmd ever reached the peer.
+        let scalars = intiface_sent(&fake)
+            .iter()
+            .filter(|m| m.get("ScalarCmd").is_some())
+            .count();
+        assert_eq!(scalars, 1);
+        // Stop is never throttled: it answers successfully at once,
+        // and a StopAllDevices reaches the peer.
+        let (stopped, is_error) = payload(&call(&server, "lovense_stop", json!({})));
+        assert!(!is_error, "{stopped}");
+        let messages = intiface_sent(&fake);
+        assert!(
+            messages.last().unwrap().get("StopAllDevices").is_some(),
+            "the stop reached the peer: {messages:?}"
+        );
+    }
+
+    #[test]
+    fn intiface_nipple_is_refused_and_sends_nothing() {
+        // The nipple channel has no gate vocabulary: refused, and
+        // never folded into a motor modality.
+        let (server, fake) = intiface_server();
+        arm(&server);
+        let args =
+            json!({"feature": "Nipple", "strength": 10, "time_sec": 5, "device": "intiface:0"});
+        let (error, is_error) = payload(&call(&server, "lovense_function", args));
+        assert!(is_error, "{error}");
+        assert!(intiface_sent(&fake).is_empty());
     }
 
     // --- adversarial (unified) ----------------------------------------

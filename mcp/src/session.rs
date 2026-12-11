@@ -777,9 +777,12 @@ fn selector(device: &Device) -> String {
             .strip_prefix("serverapi:")
             .unwrap_or(&device.id)
             .to_string(),
-        ProviderId::Buttplug | ProviderId::Tcode | ProviderId::Xtoys | ProviderId::Ble => {
-            device.id.clone()
-        }
+        ProviderId::Buttplug
+        | ProviderId::Tcode
+        | ProviderId::Xtoys
+        | ProviderId::Ble
+        | ProviderId::Intiface
+        | ProviderId::Joy => device.id.clone(),
     }
 }
 

@@ -50,6 +50,16 @@ pub enum ProviderId {
     /// `ble-device-profile/1` profiles and driven over direct BLE.
     /// Opt-in, off by default; see `provider_ble`.
     Ble,
+    /// The Intiface client provider (#251 landing): a websocket
+    /// client to an EXTERNAL Intiface instance (Engine or
+    /// Central), a different shape from the embedded Buttplug
+    /// provider above. Opt-in, off by default; see
+    /// `provider_intiface`.
+    Intiface,
+    /// The custom-BLE `JoyAndAccelerometer` provider (ESP32):
+    /// the measured #257 contract, opt-in and off by default;
+    /// see `provider_joy`.
+    Joy,
 }
 
 impl ProviderId {
@@ -61,6 +71,8 @@ impl ProviderId {
             ProviderId::Tcode => "tcode",
             ProviderId::Xtoys => "xtoys",
             ProviderId::Ble => "ble",
+            ProviderId::Intiface => "intiface",
+            ProviderId::Joy => "joy",
         }
     }
 }

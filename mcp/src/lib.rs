@@ -60,6 +60,8 @@ mod provider;
 // the runtime provider lives in this module too.
 pub mod provider_ble;
 mod provider_buttplug;
+mod provider_intiface;
+pub mod provider_joy;
 mod provider_server_api;
 mod provider_tcode;
 mod provider_xtoys;
@@ -142,11 +144,20 @@ fn serve_session(
             "disabled"
         },
     );
+    eprintln!(
+        "ache: intiface client {}",
+        if config.intiface.enabled {
+            "enabled"
+        } else {
+            "disabled"
+        },
+    );
     let transport = transport::from_config(&config);
     let buttplug = buttplug_provider(&config);
     let (server_api, pairing) = server_api_provider(&config);
     let rumble = config.rumble.clone();
     let game = config.game.clone();
+    let joy_config = config.joy.clone();
     let config_for_tcode = config.clone();
     let xtoys = xtoys_provider(&config);
     // The generic-BLE provider: a binding that does not resolve
@@ -159,7 +170,9 @@ fn serve_session(
             return EXIT_CONFIG_INVALID;
         }
     };
+    let intiface = intiface_provider(&config);
     let mut server = Server::new(config, transport)
+        .with_intiface(intiface)
         .with_buttplug(buttplug)
         .with_server_api(server_api)
         .with_pairing(pairing)
@@ -167,6 +180,17 @@ fn serve_session(
         .with_xtoys(xtoys);
     if let Some(ble) = ble {
         server = server.with_ble(ble);
+    }
+    // The custom-BLE JoyAndAccelerometer provider (#257): opt-in,
+    // off by default; the real-BLE backend posture is the existing
+    // transport seam's UnavailableTransport (HELD-UNTESTED over
+    // the air — see provider_joy).
+    if joy_config.enabled {
+        let joy = crate::provider_joy::JoyProvider::new(
+            joy_config.clone(),
+            std::sync::Arc::new(crate::ble_transport::UnavailableTransport),
+        );
+        server = server.with_joy(Box::new(joy));
     }
     let server = Arc::new(server);
     // The ache.rumble/v1 live input: only when the operator turned it
@@ -366,6 +390,35 @@ fn buttplug_provider(config: &Config) -> Box<dyn DeviceProvider> {
         TransportKind::Mock => Box::new(FakeButtplug::new()),
         TransportKind::Real => Box::new(provider_buttplug::EmbeddedButtplug::start(
             config.buttplug_scan_ms,
+        )),
+    }
+}
+
+/// Wire the Intiface client provider for a config (#251
+/// landing), mirroring `server_api_provider`: disabled (the
+/// default) wires the inert provider; mock mode gets the fixture
+/// peer (no Intiface instance contacted, labelled fixture); real
+/// mode gets the websocket peer to the configured external
+/// Intiface instance, which connects lazily on first use and
+/// never blocks serving.
+fn intiface_provider(config: &Config) -> Box<dyn DeviceProvider> {
+    if !config.intiface.enabled {
+        return Box::new(InertProvider::disabled(
+            ProviderId::Intiface,
+            "intiface client provider is disabled by configuration \
+             ([intiface] enabled = false); the embedded buttplug provider \
+             remains the default buttplug route",
+        ));
+    }
+    match config.transport {
+        TransportKind::Mock => {
+            let (provider, _fake) = provider_intiface::IntifaceProvider::fixture(&config.intiface);
+            Box::new(provider)
+        }
+        TransportKind::Real => Box::new(provider_intiface::IntifaceProvider::new(
+            config.intiface.clone(),
+            Arc::new(provider_intiface::WsIntifacePeer::new(&config.intiface)),
+            false,
         )),
     }
 }
