@@ -34,6 +34,7 @@ mod provider;
 mod provider_buttplug;
 mod provider_server_api;
 mod provider_tcode;
+mod receipt;
 #[cfg(test)]
 mod replay_tests;
 mod rumble;
@@ -41,6 +42,7 @@ mod server;
 mod service;
 mod session;
 mod state;
+mod tasks;
 #[cfg(test)]
 mod test_stub;
 mod transport;
@@ -108,13 +110,36 @@ fn serve_session(
     let (server_api, pairing) = server_api_provider(&config);
     let rumble = config.rumble.clone();
     let config_for_tcode = config.clone();
-    let server = Arc::new(
-        Server::new(config, transport)
-            .with_buttplug(buttplug)
-            .with_server_api(server_api)
-            .with_pairing(pairing)
-            .with_tcode(tcode_provider(&config_for_tcode)),
-    );
+    // The receipt signer: built only when the operator named a key
+    // file in the environment. A named-but-broken key file refuses
+    // to serve (exit 2, like a bad config) — a configured signer
+    // never silently disables.
+    let receipt_issuer = match std::env::var_os(receipt::KEY_FILE_ENV) {
+        None => None,
+        Some(path) => match receipt::ReceiptIssuer::from_key_file(std::path::Path::new(&path)) {
+            Ok(issuer) => {
+                eprintln!(
+                    "ache: receipt signer configured ({} revision {})",
+                    receipt::EXTENSION_ID,
+                    receipt::EXTENSION_REVISION
+                );
+                Some(issuer)
+            }
+            Err(error) => {
+                eprintln!("ache: {error}");
+                return EXIT_CONFIG_INVALID;
+            }
+        },
+    };
+    let mut server = Server::new(config, transport)
+        .with_buttplug(buttplug)
+        .with_server_api(server_api)
+        .with_pairing(pairing)
+        .with_tcode(tcode_provider(&config_for_tcode));
+    if let Some(issuer) = receipt_issuer {
+        server = server.with_receipt_issuer(issuer);
+    }
+    let server = Arc::new(server);
     // The ache.rumble/v1 live input: only when the operator turned it
     // on AND named a socket. Off is the default; a socket that cannot
     // be bound refuses to serve rather than run half-configured.

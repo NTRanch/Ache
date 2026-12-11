@@ -38,6 +38,12 @@ sha2 = "0.11"
 # The TCode provider's serial transport (SR6/OSR2/SSR1 over USB). Already
 # in the lock graph via buttplug_server_hwmgr_serial; same major line.
 serialport = "4"
+# The receipt extension's hybrid signatures (ai.qompass/ache-receipt):
+# Ed25519 over the canonical receipt, ML-DSA-65 over the receipt plus
+# the Ed25519 signature — the estate's receipt pattern, at the phlow
+# build's pins.
+ed25519-dalek = "=3.0.0"
+ml-dsa = "=0.1.1"
 
 [profile.release]
 overflow-checks = true
