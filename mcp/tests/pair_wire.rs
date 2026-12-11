@@ -109,8 +109,16 @@ impl Session {
 
     fn task_request(&mut self, method: &str, task_id: &str) -> Value {
         let id = self.id();
+        // Task methods carry the tasks declaration in their own
+        // per-request capabilities (the handler gates on it), and
+        // tasks/update requires its (here empty) inputResponses.
+        let extra = if method == "tasks/update" {
+            r#","inputResponses":{}"#
+        } else {
+            ""
+        };
         self.request(format!(
-            r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{"taskId":"{task_id}","_meta":{META}}}}}"#
+            r#"{{"jsonrpc":"2.0","id":{id},"method":"{method}","params":{{"taskId":"{task_id}"{extra},"_meta":{META_TASKS}}}}}"#
         ))
     }
 

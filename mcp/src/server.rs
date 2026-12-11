@@ -3932,6 +3932,122 @@ mod tests {
         let bodies = bodies(&fixture);
         assert_eq!(bodies.last().unwrap()["action"], "Stop");
     }
+
+    // --- the receipt pair (ai.qompass/ache-receipt) ----------------
+
+    fn receipted_server() -> (Server, crate::receipt::ReceiptVerifyingKeys) {
+        let issuer = crate::receipt::ReceiptIssuer::from_seeds(&[7u8; 32], &[9u8; 32]);
+        let keys = issuer.verifying_keys().clone();
+        let server = server_for(Config::default()).with_receipt_issuer(issuer);
+        (server, keys)
+    }
+
+    fn receipt_of(result: &Value) -> Value {
+        result["_meta"]["ai.qompass/ache-receipt"].clone()
+    }
+
+    #[test]
+    fn a_negotiated_deny_carries_a_verifying_receipt() {
+        let (server, keys) = receipted_server();
+        // Disarmed: the gate denies not_armed, and the denial is
+        // the decision the receipt attests.
+        let result = server
+            .dispatch_call_receipted("lovense_function", Some(function_args(5)), true)
+            .expect("a result");
+        assert_eq!(result["isError"], true);
+        let receipt = receipt_of(&result);
+        assert_eq!(receipt["decision"], "deny");
+        assert_eq!(receipt["refusal"], "not_armed");
+        assert_eq!(receipt["gate"], "decide");
+        assert_eq!(receipt["tool"], "lovense_function");
+        assert_eq!(receipt["armed"], false);
+        assert_eq!(receipt["authorised"], Value::Null);
+        assert!(crate::receipt::verify_receipt(&receipt, &keys));
+    }
+
+    #[test]
+    fn a_negotiated_allow_receipt_names_the_values_actually_sent() {
+        let (server, keys) = receipted_server();
+        arm(&server);
+        let result = server
+            .dispatch_call_receipted("lovense_function", Some(function_args(5)), true)
+            .expect("a result");
+        assert_eq!(result["isError"], false);
+        let receipt = receipt_of(&result);
+        assert_eq!(receipt["decision"], "allow");
+        assert_eq!(receipt["armed"], true);
+        // The authorised values are the call's own effective values.
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let sent: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(receipt["authorised"], sent["effective"]);
+        assert!(crate::receipt::verify_receipt(&receipt, &keys));
+    }
+
+    #[test]
+    fn an_over_ceiling_deny_receipt_attests_the_refusal_only() {
+        let (server, keys) = receipted_server();
+        arm(&server);
+        let result = server
+            .dispatch_call_receipted("lovense_function", Some(function_args(25)), true)
+            .expect("a result");
+        assert_eq!(result["isError"], true);
+        let receipt = receipt_of(&result);
+        assert_eq!(receipt["decision"], "deny");
+        assert_eq!(receipt["refusal"], "over_ceiling");
+        assert_eq!(receipt["authorised"], Value::Null);
+        assert!(crate::receipt::verify_receipt(&receipt, &keys));
+    }
+
+    #[test]
+    fn arm_carries_its_own_receipt() {
+        let (server, keys) = receipted_server();
+        let result = server
+            .dispatch_call_receipted("lovense_arm", Some(json!({})), true)
+            .expect("a result");
+        let receipt = receipt_of(&result);
+        assert_eq!(receipt["decision"], "allow");
+        assert_eq!(receipt["gate"], "arm");
+        assert_eq!(receipt["tool"], "lovense_arm");
+        assert_eq!(receipt["authorised"], json!({ "armed": true }));
+        assert!(crate::receipt::verify_receipt(&receipt, &keys));
+    }
+
+    #[test]
+    fn without_negotiation_the_outcome_is_byte_identical() {
+        let (server, _) = receipted_server();
+        arm(&server);
+        let plain = server
+            .dispatch_call("lovense_function", Some(function_args(5)))
+            .expect("a result");
+        let unnegotiated = server
+            .dispatch_call_receipted("lovense_function", Some(function_args(5)), false)
+            .expect("a result");
+        assert_eq!(plain, unnegotiated);
+        assert!(plain.get("_meta").is_none());
+    }
+
+    #[test]
+    fn without_a_signer_negotiation_changes_nothing() {
+        let server = server_for(Config::default());
+        arm(&server);
+        let result = server
+            .dispatch_call_receipted("lovense_function", Some(function_args(5)), true)
+            .expect("a result");
+        assert!(result.get("_meta").is_none());
+    }
+
+    #[test]
+    fn a_refusal_before_the_gate_carries_no_receipt() {
+        let (server, _) = receipted_server();
+        arm(&server);
+        // An unknown session is refused at resolution, before any
+        // gate decision: no receipt is fabricated for it.
+        let result = server
+            .dispatch_call_receipted("ache_program_run", Some(json!({ "session": "nope" })), true)
+            .expect("a result");
+        assert_eq!(result["isError"], true);
+        assert!(result.get("_meta").is_none(), "no decision, no receipt");
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -4877,122 +4993,6 @@ mod score_tests {
         assert_zeroed(&fixture);
         assert!(!server.score_running());
         assert!(server.start_score(&parts(1)).is_err());
-    }
-
-    // --- the receipt pair (ai.qompass/ache-receipt) ----------------
-
-    fn receipted_server() -> (Server, crate::receipt::ReceiptVerifyingKeys) {
-        let issuer = crate::receipt::ReceiptIssuer::from_seeds(&[7u8; 32], &[9u8; 32]);
-        let keys = issuer.verifying_keys().clone();
-        let server = server_for(Config::default()).with_receipt_issuer(issuer);
-        (server, keys)
-    }
-
-    fn receipt_of(result: &Value) -> Value {
-        result["_meta"]["ai.qompass/ache-receipt"].clone()
-    }
-
-    #[test]
-    fn a_negotiated_deny_carries_a_verifying_receipt() {
-        let (server, keys) = receipted_server();
-        // Disarmed: the gate denies not_armed, and the denial is
-        // the decision the receipt attests.
-        let result = server
-            .dispatch_call_receipted("lovense_function", Some(function_args(5)), true)
-            .expect("a result");
-        assert_eq!(result["isError"], true);
-        let receipt = receipt_of(&result);
-        assert_eq!(receipt["decision"], "deny");
-        assert_eq!(receipt["refusal"], "not_armed");
-        assert_eq!(receipt["gate"], "decide");
-        assert_eq!(receipt["tool"], "lovense_function");
-        assert_eq!(receipt["armed"], false);
-        assert_eq!(receipt["authorised"], Value::Null);
-        assert!(crate::receipt::verify_receipt(&receipt, &keys));
-    }
-
-    #[test]
-    fn a_negotiated_allow_receipt_names_the_values_actually_sent() {
-        let (server, keys) = receipted_server();
-        arm(&server);
-        let result = server
-            .dispatch_call_receipted("lovense_function", Some(function_args(5)), true)
-            .expect("a result");
-        assert_eq!(result["isError"], false);
-        let receipt = receipt_of(&result);
-        assert_eq!(receipt["decision"], "allow");
-        assert_eq!(receipt["armed"], true);
-        // The authorised values are the call's own effective values.
-        let text = result["content"][0]["text"].as_str().unwrap();
-        let sent: Value = serde_json::from_str(text).unwrap();
-        assert_eq!(receipt["authorised"], sent["effective"]);
-        assert!(crate::receipt::verify_receipt(&receipt, &keys));
-    }
-
-    #[test]
-    fn an_over_ceiling_deny_receipt_attests_the_refusal_only() {
-        let (server, keys) = receipted_server();
-        arm(&server);
-        let result = server
-            .dispatch_call_receipted("lovense_function", Some(function_args(25)), true)
-            .expect("a result");
-        assert_eq!(result["isError"], true);
-        let receipt = receipt_of(&result);
-        assert_eq!(receipt["decision"], "deny");
-        assert_eq!(receipt["refusal"], "over_ceiling");
-        assert_eq!(receipt["authorised"], Value::Null);
-        assert!(crate::receipt::verify_receipt(&receipt, &keys));
-    }
-
-    #[test]
-    fn arm_carries_its_own_receipt() {
-        let (server, keys) = receipted_server();
-        let result = server
-            .dispatch_call_receipted("lovense_arm", Some(json!({})), true)
-            .expect("a result");
-        let receipt = receipt_of(&result);
-        assert_eq!(receipt["decision"], "allow");
-        assert_eq!(receipt["gate"], "arm");
-        assert_eq!(receipt["tool"], "lovense_arm");
-        assert_eq!(receipt["authorised"], json!({ "armed": true }));
-        assert!(crate::receipt::verify_receipt(&receipt, &keys));
-    }
-
-    #[test]
-    fn without_negotiation_the_outcome_is_byte_identical() {
-        let (server, _) = receipted_server();
-        arm(&server);
-        let plain = server
-            .dispatch_call("lovense_function", Some(function_args(5)))
-            .expect("a result");
-        let unnegotiated = server
-            .dispatch_call_receipted("lovense_function", Some(function_args(5)), false)
-            .expect("a result");
-        assert_eq!(plain, unnegotiated);
-        assert!(plain.get("_meta").is_none());
-    }
-
-    #[test]
-    fn without_a_signer_negotiation_changes_nothing() {
-        let server = server_for(Config::default());
-        arm(&server);
-        let result = server
-            .dispatch_call_receipted("lovense_function", Some(function_args(5)), true)
-            .expect("a result");
-        assert!(result.get("_meta").is_none());
-    }
-
-    #[test]
-    fn a_refusal_before_the_gate_carries_no_receipt() {
-        let (server, _) = receipted_server();
-        arm(&server);
-        // An unknown session is refused at resolution, before any
-        // gate decision: no receipt is fabricated for it.
-        let result = server
-            .dispatch_call_receipted("ache_program_run", Some(json!({ "session": "nope" })), true)
-            .expect("a result");
-        assert_eq!(result["isError"], true);
-        assert!(result.get("_meta").is_none(), "no decision, no receipt");
     }
 }
 

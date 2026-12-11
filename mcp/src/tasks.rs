@@ -166,9 +166,12 @@ impl TaskStore {
             return Err(format!("unknown task: {task_id}"));
         };
         refresh(record);
+        let status = serde_json::to_value(record.payload.status())
+            .ok()
+            .and_then(|value| value.as_str().map(str::to_string))
+            .unwrap_or_else(|| "unknown".to_string());
         Err(format!(
-            "task {task_id} is not awaiting input (status: {})",
-            record.payload.status()
+            "task {task_id} is not awaiting input (status: {status})"
         ))
     }
 

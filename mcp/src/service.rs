@@ -37,10 +37,10 @@ use std::time::Duration;
 
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskRequest, ContentBlock,
-    CreateTaskResult, ErrorCode, GetTaskRequest, GetTaskResult, Implementation,
-    InitializeResult, ListToolsResult, ProtocolVersion, ServerCapabilities, TaskAckResult, Tool,
-    ToolAnnotations, UpdateTaskRequest,
+    CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, ContentBlock,
+    CreateTaskResult, ErrorCode, GetTaskParams, GetTaskResult, Implementation, InitializeResult,
+    ListToolsResult, MetaObject, ProtocolVersion, ServerCapabilities, Tool, ToolAnnotations,
+    UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer};
@@ -142,15 +142,20 @@ impl ServerHandler for AcheService {
         context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
         let capabilities = context.meta.client_capabilities();
+        let tasks_negotiated = capabilities
+            .as_ref()
+            .is_some_and(|declared| declared.supports_tasks());
         // The task surface exists for exactly one tool and only
         // for a client that declared the Tasks extension; every
         // other call — and every program start from a client that
         // did not declare it — takes the synchronous path below,
         // unchanged.
-        if request.name == PROGRAM_RUN_TOOL && capabilities.supports_tasks() {
+        if request.name == PROGRAM_RUN_TOOL && tasks_negotiated {
             return self.call_program_run_task(request, &context).await;
         }
-        let receipt_negotiated = receipt::negotiated(&capabilities);
+        let receipt_negotiated = capabilities
+            .as_ref()
+            .is_some_and(|declared| receipt::negotiated(declared));
         let name = request.name.into_owned();
         let arguments = request.arguments.map(Value::Object);
         let server = Arc::clone(&self.server);
@@ -171,7 +176,7 @@ impl ServerHandler for AcheService {
 
     async fn get_task(
         &self,
-        request: GetTaskRequest,
+        request: GetTaskParams,
         _context: RequestContext<RoleServer>,
     ) -> Result<GetTaskResult, McpError> {
         // A poll is a sign of life (it can keep the task's program
@@ -185,21 +190,21 @@ impl ServerHandler for AcheService {
 
     async fn update_task(
         &self,
-        request: UpdateTaskRequest,
+        request: UpdateTaskParams,
         _context: RequestContext<RoleServer>,
-    ) -> Result<TaskAckResult, McpError> {
+    ) -> Result<(), McpError> {
         self.server.note_task_activity();
         match self.tasks.update(&request.task_id) {
-            Ok(()) => Ok(TaskAckResult::default()),
+            Ok(()) => Ok(()),
             Err(message) => Err(McpError::invalid_params(message, None)),
         }
     }
 
     async fn cancel_task(
         &self,
-        request: CancelTaskRequest,
+        request: CancelTaskParams,
         _context: RequestContext<RoleServer>,
-    ) -> Result<TaskAckResult, McpError> {
+    ) -> Result<(), McpError> {
         // The cancel performs the synchronous program stop, so it
         // runs under the dispatch serialization like a tool call:
         // the wire zero is sent before the cancel answers.
@@ -225,7 +230,7 @@ impl ServerHandler for AcheService {
             McpError::internal_error(format!("task cancel task failed: {cause}"), None)
         })?;
         match outcome {
-            Ok(()) => Ok(TaskAckResult::default()),
+            Ok(()) => Ok(()),
             Err(message) => Err(McpError::invalid_params(message, None)),
         }
     }
@@ -259,7 +264,11 @@ impl AcheService {
         request: CallToolRequestParams,
         context: &RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
-        let receipt_negotiated = receipt::negotiated(&context.meta.client_capabilities());
+        let receipt_negotiated = context
+            .meta
+            .client_capabilities()
+            .as_ref()
+            .is_some_and(|declared| receipt::negotiated(declared));
         let arguments = request.arguments.map(Value::Object);
         let server = Arc::clone(&self.server);
         let tasks = Arc::clone(&self.tasks);
@@ -275,7 +284,7 @@ impl AcheService {
                             if let Some(receipt) = server.issue_receipt(draft.as_ref()) {
                                 let mut meta = serde_json::Map::new();
                                 meta.insert(receipt::EXTENSION_ID.to_string(), receipt);
-                                created = created.with_meta(meta);
+                                created = created.with_meta(MetaObject(meta));
                             }
                         }
                         TaskStart::Created(created)
@@ -350,7 +359,7 @@ fn call_tool_result(result: &Value) -> CallToolResult {
         CallToolResult::success(content)
     };
     if let Some(meta) = result.get("_meta").and_then(Value::as_object) {
-        converted.meta = Some(meta.clone());
+        converted.meta = Some(MetaObject(meta.clone()));
     }
     converted
 }

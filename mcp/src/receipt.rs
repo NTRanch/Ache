@@ -97,7 +97,7 @@ pub fn action_digest(tool: &str, arguments: &Value) -> String {
     let canonical = json!({ "tool": tool, "arguments": arguments });
     let mut hasher = Sha256::new();
     hasher.update(canonical.to_string().as_bytes());
-    format!("{:x}", hasher.finalize())
+    hex_encode(&hasher.finalize())
 }
 
 /// One gate decision, recorded where the decision is made and
@@ -112,7 +112,7 @@ pub struct ReceiptDraft {
     /// `"arm"` for the arm precondition.
     pub gate: &'static str,
     /// The tool the decision was made for.
-    pub tool: &'static str,
+    pub tool: String,
     /// [`action_digest`] over the call as requested.
     pub action_digest: String,
     /// Allow: the effective values actually sent. Deny: null —
@@ -131,7 +131,7 @@ impl ReceiptDraft {
     /// the gate sent (post-clamp), `armed` the state it ran under.
     pub fn allow(
         gate: &'static str,
-        tool: &'static str,
+        tool: &str,
         arguments: &Value,
         authorised: Value,
         armed: bool,
@@ -139,7 +139,7 @@ impl ReceiptDraft {
         ReceiptDraft {
             decision: "allow",
             gate,
-            tool,
+            tool: tool.to_string(),
             action_digest: action_digest(tool, arguments),
             authorised,
             refusal: Value::Null,
@@ -151,7 +151,7 @@ impl ReceiptDraft {
     /// was authorised, and `armed` records the state at refusal.
     pub fn deny(
         gate: &'static str,
-        tool: &'static str,
+        tool: &str,
         arguments: &Value,
         code: &str,
         armed: bool,
@@ -159,7 +159,7 @@ impl ReceiptDraft {
         ReceiptDraft {
             decision: "deny",
             gate,
-            tool,
+            tool: tool.to_string(),
             action_digest: action_digest(tool, arguments),
             authorised: Value::Null,
             refusal: Value::String(code.to_string()),
@@ -212,7 +212,7 @@ impl ReceiptIssuer {
         let keys = ReceiptVerifyingKeys {
             ed25519: hex_encode(&ed_pk),
             mldsa65: hex_encode(pq_pk.as_slice()),
-            fingerprint: format!("{:x}", hasher.finalize()),
+            fingerprint: hex_encode(&hasher.finalize()),
         };
         ReceiptIssuer { ed, pq, keys }
     }
@@ -291,7 +291,7 @@ fn canonical_receipt(draft: &ReceiptDraft, issued_at: u64, signer_fingerprint: &
         "decision": draft.decision,
         "decider": DECIDER,
         "gate": draft.gate,
-        "tool": draft.tool,
+        "tool": draft.tool.as_str(),
         "action_digest": draft.action_digest,
         "authorised": draft.authorised,
         "refusal": draft.refusal,
