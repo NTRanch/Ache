@@ -16,6 +16,17 @@
 //! the providers behind the seam were built for that contract. This
 //! also keeps response order deterministic per connection.
 //!
+//! Two extension surfaces ride this layer, both strictly additive.
+//! Tasks (SEP-2663): a tasks-capable client's `ache_program_run`
+//! call — the one long-running operation — materializes a task
+//! bound to the program run, under the dispatch lock, through the
+//! same start path; every other call, and every call from a client
+//! that did not declare the extension, stays synchronous. Receipts
+//! (`ai.qompass/ache-receipt`): when the client negotiated the
+//! extension and the operator configured a signer, the gate
+//! decision a call produced rides its result as `_meta`. Neither
+//! surface can change a dispatch outcome.
+//!
 //! The watchdog poller preserves the baseline's fire-during-silence
 //! behavior: the old loop tripped the watchdog while waiting for
 //! input; here a timer task trips it at a bounded cadence until
@@ -26,15 +37,20 @@ use std::time::Duration;
 
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
-    CallToolRequestParams, CallToolResponse, CallToolResult, ContentBlock, ErrorCode,
-    Implementation, InitializeResult, ListToolsResult, ProtocolVersion, ServerCapabilities, Tool,
-    ToolAnnotations,
+    CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, ContentBlock,
+    CreateTaskResult, ErrorCode, ExtensionCapabilities, GetTaskParams, GetTaskResult,
+    Implementation, InitializeResult, ListToolsResult, MetaObject, ProtocolVersion,
+    ServerCapabilities, Tool, ToolAnnotations, UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer};
 use serde_json::Value;
 
-use crate::server::{self, SERVER_NAME, SERVER_VERSION, Server};
+use crate::receipt::{self, ReceiptDraft};
+use crate::server::{
+    self, PROGRAM_RUN_TOOL, SERVER_NAME, SERVER_VERSION, Server, TaskStartRefusal,
+};
+use crate::tasks::{CancelAction, TaskStore};
 
 /// The handshake instructions text, carried over from the
 /// pre-migration server's `initialize` result; the gate clause was
@@ -61,6 +77,9 @@ pub struct AcheService {
     /// Serializes dispatch: the handler path (and the providers
     /// behind it) keeps the baseline's one-call-at-a-time contract.
     dispatch_lock: Arc<Mutex<()>>,
+    /// The SEP-2663 task store: records for program runs started
+    /// through the task surface, beside the dispatch lock.
+    tasks: Arc<TaskStore>,
 }
 
 impl AcheService {
@@ -68,6 +87,7 @@ impl AcheService {
         AcheService {
             server,
             dispatch_lock: Arc::new(Mutex::new(())),
+            tasks: Arc::new(TaskStore::new()),
         }
     }
 }
@@ -94,7 +114,27 @@ impl ServerHandler for AcheService {
     fn get_info(&self) -> InitializeResult {
         let mut info = InitializeResult::default();
         info.protocol_version = ProtocolVersion::V_2026_07_28;
-        info.capabilities = ServerCapabilities::builder().enable_tools().build();
+        info.capabilities = ServerCapabilities::builder()
+            .enable_tools()
+            .enable_tasks()
+            .build();
+        // The receipt extension is advertised only when a signer
+        // is configured: advertising an extension the server
+        // cannot honour would be a false claim. The declaration
+        // MERGES into the builder-built map rather than replacing
+        // it: `enable_tasks()` has already placed the tasks
+        // extension there, and rmcp refuses every `tasks/*` call
+        // when the server's own advertised capabilities lack that
+        // entry — replacing the map silently darkened the whole
+        // task surface in exactly the signer sessions the receipt
+        // extension exists for (the pair_wire signer lifecycle
+        // failure, diagnosed in the pair's build record).
+        if self.server.receipt_issuer().is_some() {
+            info.capabilities
+                .extensions
+                .get_or_insert_with(ExtensionCapabilities::new)
+                .extend(receipt::advertised_extensions());
+        }
         info.server_info = Implementation::new(SERVER_NAME, SERVER_VERSION);
         info.instructions = Some(INSTRUCTIONS.into());
         info
@@ -111,15 +151,28 @@ impl ServerHandler for AcheService {
     async fn call_tool(
         &self,
         request: CallToolRequestParams,
-        _context: RequestContext<RoleServer>,
+        context: RequestContext<RoleServer>,
     ) -> Result<CallToolResponse, McpError> {
+        let capabilities = context.meta.client_capabilities();
+        let tasks_negotiated = capabilities
+            .as_ref()
+            .is_some_and(|declared| declared.supports_tasks());
+        // The task surface exists for exactly one tool and only
+        // for a client that declared the Tasks extension; every
+        // other call — and every program start from a client that
+        // did not declare it — takes the synchronous path below,
+        // unchanged.
+        if request.name == PROGRAM_RUN_TOOL && tasks_negotiated {
+            return self.call_program_run_task(request, &context).await;
+        }
+        let receipt_negotiated = capabilities.as_ref().is_some_and(receipt::negotiated);
         let name = request.name.into_owned();
         let arguments = request.arguments.map(Value::Object);
         let server = Arc::clone(&self.server);
         let lock = Arc::clone(&self.dispatch_lock);
         let outcome = tokio::task::spawn_blocking(move || {
             let _held = lock.lock().unwrap_or_else(|poison| poison.into_inner());
-            server.dispatch_call(&name, arguments)
+            server.dispatch_call_receipted(&name, arguments, receipt_negotiated)
         })
         .await
         .map_err(|cause| {
@@ -127,13 +180,165 @@ impl ServerHandler for AcheService {
         })?;
         match outcome {
             Ok(result) => Ok(CallToolResponse::from(call_tool_result(&result))),
-            Err((code, message)) => {
-                let code = i32::try_from(code).map_err(|_| {
-                    McpError::internal_error("protocol refusal code out of range", None)
-                })?;
-                Err(McpError::new(ErrorCode(code), message, None))
-            }
+            Err((code, message)) => Err(protocol_refusal(code, message)),
         }
+    }
+
+    async fn get_task(
+        &self,
+        request: GetTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<GetTaskResult, McpError> {
+        // A poll is a sign of life (it can keep the task's program
+        // alive under the watchdog), then a store read — the store
+        // refreshes the record from its run at the touch.
+        self.server.note_task_activity();
+        self.tasks.snapshot(&request.task_id).ok_or_else(|| {
+            McpError::invalid_params(format!("unknown task: {}", request.task_id), None)
+        })
+    }
+
+    async fn update_task(
+        &self,
+        request: UpdateTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), McpError> {
+        self.server.note_task_activity();
+        match self.tasks.update(&request.task_id) {
+            Ok(()) => Ok(()),
+            Err(message) => Err(McpError::invalid_params(message, None)),
+        }
+    }
+
+    async fn cancel_task(
+        &self,
+        request: CancelTaskParams,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<(), McpError> {
+        // The cancel performs the synchronous program stop, so it
+        // runs under the dispatch serialization like a tool call:
+        // the wire zero is sent before the cancel answers.
+        let server = Arc::clone(&self.server);
+        let tasks = Arc::clone(&self.tasks);
+        let lock = Arc::clone(&self.dispatch_lock);
+        let task_id = request.task_id.clone();
+        let outcome = tokio::task::spawn_blocking(move || {
+            let _held = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+            server.note_task_activity();
+            match tasks.cancel_prepare(&task_id) {
+                Ok(CancelAction::Acknowledge) => Ok(()),
+                Ok(CancelAction::StopWorking) => {
+                    server.stop_program_for_task();
+                    tasks.cancel_land(&task_id);
+                    Ok(())
+                }
+                Err(message) => Err(message),
+            }
+        })
+        .await
+        .map_err(|cause| {
+            McpError::internal_error(format!("task cancel task failed: {cause}"), None)
+        })?;
+        match outcome {
+            Ok(()) => Ok(()),
+            Err(message) => Err(McpError::invalid_params(message, None)),
+        }
+    }
+}
+
+/// How a task-shaped program start ended, decided inside the
+/// dispatch serialization and answered outside it.
+enum TaskStart {
+    /// The run started and its record was created: the handle,
+    /// carrying the start receipt when one was issued.
+    Created(CreateTaskResult),
+    /// An operational refusal: the synchronous outcome value,
+    /// carrying the deny receipt when one was issued. No task.
+    Refused(Value),
+    /// A protocol refusal, in the synchronous surface's channel.
+    Protocol(i64, String),
+    /// The run started but the task store is at its bound. The
+    /// run itself is unaffected — it continues, stoppable through
+    /// the synchronous surface; only the handle could not be made.
+    StoreFull,
+}
+
+impl AcheService {
+    /// The task-shaped `ache_program_run`: the start runs under
+    /// the dispatch lock through the server's task start path, so
+    /// a refusal is the synchronous refusal and creates no task.
+    /// A started run is bound as a task; its authorisation
+    /// receipt rides the handle itself.
+    async fn call_program_run_task(
+        &self,
+        request: CallToolRequestParams,
+        context: &RequestContext<RoleServer>,
+    ) -> Result<CallToolResponse, McpError> {
+        let receipt_negotiated = context
+            .meta
+            .client_capabilities()
+            .as_ref()
+            .is_some_and(receipt::negotiated);
+        let arguments = request.arguments.map(Value::Object);
+        let server = Arc::clone(&self.server);
+        let tasks = Arc::clone(&self.tasks);
+        let lock = Arc::clone(&self.dispatch_lock);
+        let outcome = tokio::task::spawn_blocking(move || {
+            let _held = lock.lock().unwrap_or_else(|poison| poison.into_inner());
+            let mut draft: Option<ReceiptDraft> = None;
+            match server.dispatch_program_run_task(arguments, &mut draft) {
+                Ok(binding) => match tasks.create(binding) {
+                    Ok(task) => {
+                        let mut created = CreateTaskResult::new(task);
+                        if receipt_negotiated
+                            && let Some(receipt) = server.issue_receipt(draft.as_ref())
+                        {
+                            let mut meta = serde_json::Map::new();
+                            meta.insert(receipt::EXTENSION_ID.to_string(), receipt);
+                            created = created.with_meta(MetaObject(meta));
+                        }
+                        TaskStart::Created(created)
+                    }
+                    Err(_) => TaskStart::StoreFull,
+                },
+                Err(TaskStartRefusal::Outcome(mut value)) => {
+                    if receipt_negotiated {
+                        server.attach_receipt(&mut value, draft);
+                    }
+                    TaskStart::Refused(value)
+                }
+                Err(TaskStartRefusal::Protocol(code, message)) => {
+                    TaskStart::Protocol(code, message)
+                }
+            }
+        })
+        .await
+        .map_err(|cause| {
+            McpError::internal_error(format!("task start task failed: {cause}"), None)
+        })?;
+        match outcome {
+            TaskStart::Created(created) => Ok(CallToolResponse::Task(created)),
+            TaskStart::Refused(value) => Ok(CallToolResponse::from(call_tool_result(&value))),
+            TaskStart::Protocol(code, message) => Err(protocol_refusal(code, message)),
+            TaskStart::StoreFull => Err(McpError::internal_error(
+                format!(
+                    "task store is full ({} tasks); the program run continues \
+                     and stops through the synchronous surface",
+                    crate::tasks::TASKS_MAX
+                ),
+                None,
+            )),
+        }
+    }
+}
+
+/// Map the handler path's protocol refusal onto rmcp's error
+/// type, as the synchronous dispatch has always answered it.
+fn protocol_refusal(code: i64, message: String) -> McpError {
+    let code = i32::try_from(code);
+    match code {
+        Ok(code) => McpError::new(ErrorCode(code), message, None),
+        Err(_) => McpError::internal_error("protocol refusal code out of range", None),
     }
 }
 
@@ -142,6 +347,11 @@ impl ServerHandler for AcheService {
 /// The text payload is the pretty-printed JSON, unchanged; `isError`
 /// rides along. rmcp stamps its own envelope fields on top, which
 /// the parity table records as the accepted envelope class.
+///
+/// A `_meta` object on the handler value — present only when a
+/// decision receipt was issued onto the outcome — moves into the
+/// result's meta. Without one, the conversion is exactly the
+/// baseline's.
 fn call_tool_result(result: &Value) -> CallToolResult {
     let text = result
         .pointer("/content/0/text")
@@ -153,11 +363,15 @@ fn call_tool_result(result: &Value) -> CallToolResult {
         .and_then(Value::as_bool)
         .unwrap_or(false);
     let content = vec![ContentBlock::text(text)];
-    if is_error {
+    let mut converted = if is_error {
         CallToolResult::error(content)
     } else {
         CallToolResult::success(content)
+    };
+    if let Some(meta) = result.get("_meta").and_then(Value::as_object) {
+        converted.meta = Some(MetaObject(meta.clone()));
     }
+    converted
 }
 
 /// Build rmcp tool values from the served JSON definitions without
@@ -240,5 +454,78 @@ mod tests {
             "content": [{ "type": "text", "text": "{}" }], "isError": true
         }));
         assert_eq!(err.is_error, Some(true));
+    }
+
+    #[test]
+    fn tool_result_conversion_carries_meta_only_when_present() {
+        let with = call_tool_result(&serde_json::json!({
+            "content": [{ "type": "text", "text": "{}" }], "isError": false,
+            "_meta": { "ai.qompass/ache-receipt": { "decision": "allow" } }
+        }));
+        assert_eq!(
+            with.meta.expect("meta rides the result")["ai.qompass/ache-receipt"]["decision"],
+            "allow"
+        );
+        let without = call_tool_result(&serde_json::json!({
+            "content": [{ "type": "text", "text": "{}" }], "isError": false
+        }));
+        assert!(
+            without.meta.is_none(),
+            "no receipt, no meta — the baseline shape"
+        );
+    }
+
+    /// Build the service over a default-config server, with or
+    /// without a receipt signer — the two `get_info` postures.
+    fn service_with_signer(signer: bool) -> AcheService {
+        let config = crate::config::Config::default();
+        let transport = crate::transport::from_config(&config);
+        let mut server = Server::new(config, transport);
+        if signer {
+            server = server.with_receipt_issuer(crate::receipt::ReceiptIssuer::from_seeds(
+                &[7u8; 32], &[9u8; 32],
+            ));
+        }
+        AcheService::new(Arc::new(server))
+    }
+
+    #[test]
+    fn get_info_with_signer_advertises_tasks_and_receipt_extensions() {
+        // Validation: the discover payload in a signer session
+        // carries BOTH extensions — the tasks entry the builder
+        // placed and the receipt declaration merged beside it.
+        let info = service_with_signer(true).get_info();
+        assert!(
+            info.capabilities.supports_tasks(),
+            "the tasks extension survives the receipt merge"
+        );
+        let extensions = info
+            .capabilities
+            .extensions
+            .expect("a signer session advertises extensions");
+        let receipt = extensions
+            .get(receipt::EXTENSION_ID)
+            .expect("the receipt extension is advertised");
+        assert_eq!(
+            receipt.get("revision"),
+            Some(&Value::String(receipt::EXTENSION_REVISION.to_string()))
+        );
+    }
+
+    #[test]
+    fn get_info_without_signer_advertises_tasks_but_never_receipt() {
+        // Adversarial: no signer configured — the receipt
+        // extension must NOT be claimed (the server cannot honour
+        // it), while the tasks advertisement stands untouched.
+        let info = service_with_signer(false).get_info();
+        assert!(info.capabilities.supports_tasks());
+        let extensions = info
+            .capabilities
+            .extensions
+            .expect("the tasks extension is advertised");
+        assert!(
+            !extensions.contains_key(receipt::EXTENSION_ID),
+            "no signer, no receipt advertisement"
+        );
     }
 }

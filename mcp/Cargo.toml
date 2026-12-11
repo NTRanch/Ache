@@ -47,6 +47,12 @@ http = "1"
 # is not disturbed. rustls (not native-tls) keeps the TLS stack in
 # the same family as the rest of the tree.
 tungstenite = { version = "0.26", default-features = false, features = ["handshake", "rustls-tls-webpki-roots"] }
+# The receipt extension's hybrid signatures (ai.qompass/ache-receipt):
+# Ed25519 over the canonical receipt, ML-DSA-65 over the receipt plus
+# the Ed25519 signature — the estate's receipt pattern, at the phlow
+# build's pins.
+ed25519-dalek = "=3.0.0"
+ml-dsa = "=0.1.1"
 
 [profile.release]
 overflow-checks = true

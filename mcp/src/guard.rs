@@ -209,6 +209,12 @@ fn classify(line: &[u8]) -> Verdict {
         "ping" => Verdict::Reply(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
         "server/discover" | "tools/list" => Verdict::Forward,
         "tools/call" => classify_call(id, object.get("params")),
+        // The Tasks extension's methods (SEP-2663) forward
+        // verbatim, like discover/list: their params are the SDK's
+        // to validate, and the service answers unknown ids itself.
+        // Notification-shaped frames (no id) never reach here —
+        // they dropped at the check above.
+        "tasks/get" | "tasks/update" | "tasks/cancel" => Verdict::Forward,
         _ => Verdict::Reply(error_frame(
             id,
             METHOD_NOT_FOUND,
@@ -552,6 +558,24 @@ mod tests {
         ] {
             assert_eq!(classify(line.as_bytes()), Verdict::Forward, "{line}");
         }
+    }
+
+    #[test]
+    fn task_methods_forward_and_task_notifications_drop() {
+        // The SEP-2663 methods forward verbatim (the service owns
+        // their semantics); a notification-shaped task frame drops
+        // unexecuted, like every notification.
+        for line in [
+            r#"{"jsonrpc":"2.0","id":1,"method":"tasks/get","params":{"taskId":"task-1-1"}}"#,
+            r#"{"jsonrpc":"2.0","id":2,"method":"tasks/update","params":{"taskId":"task-1-1"}}"#,
+            r#"{"jsonrpc":"2.0","id":3,"method":"tasks/cancel","params":{"taskId":"task-1-1"}}"#,
+        ] {
+            assert_eq!(classify(line.as_bytes()), Verdict::Forward, "{line}");
+        }
+        assert_eq!(
+            classify(br#"{"jsonrpc":"2.0","method":"tasks/get","params":{"taskId":"task-1-1"}}"#),
+            Verdict::Drop
+        );
     }
 
     #[test]

@@ -31,6 +31,8 @@ use std::time::{Duration, Instant};
 use serde_json::{Map, Value, json};
 use sha2::{Digest, Sha256};
 
+use rmcp::model::JsonObject;
+
 use crate::automation::{Automation, Event, TICK_MS};
 use crate::config::{Config, TransportKind};
 use crate::decide::{
@@ -43,6 +45,7 @@ use crate::pattern::{EXPRESSION_TICK_MS, Function, Pattern};
 use crate::provider::{Device, DeviceProvider, InertProvider, LovenseProvider, ProviderId};
 use crate::provider_server_api::{NoPairing, PairingProvider};
 use crate::provider_tcode::TcodeProvider;
+use crate::receipt::{ReceiptDraft, ReceiptIssuer};
 use crate::rumble::{self, RumbleEvent};
 use crate::session::{
     AxisView, CompiledSession, Emit, Gated, Library, Proposed, SESSION_FORMAT, SessionRun,
@@ -57,6 +60,9 @@ const LIBRARY_ENTRIES_MAX: usize = 128;
 const PROGRAM_EVENTS_QUEUED_MAX: usize = 64;
 
 pub const SERVER_NAME: &str = "ache";
+/// The one task-shaped tool (SEP-2663): the service routes a
+/// tasks-capable client's call to this name onto the task path.
+pub const PROGRAM_RUN_TOOL: &str = "ache_program_run";
 pub const SERVER_VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Most unexpected argument names echoed back in a refusal.
 const ARGUMENT_NAMES_REPORTED_MAX: usize = 8;
@@ -140,6 +146,13 @@ pub struct Server {
     library: Mutex<Library>,
     /// The current (or last) program run.
     program: Mutex<Option<Arc<ProgramRun>>>,
+    /// The receipt signer, when the operator configured one
+    /// (`ACHE_RECEIPT_KEY_FILE`): gate decisions on the
+    /// actuation-bearing calls are issued as signed receipts for
+    /// clients that negotiate the extension. `None` is the
+    /// default session — no advertisement, no receipts, no
+    /// changed shapes.
+    receipt_issuer: Option<ReceiptIssuer>,
 }
 
 struct ScoreRun {
@@ -215,6 +228,106 @@ impl ProgramReport {
     }
 }
 
+/// A started program: its start value (what the synchronous
+/// surface answers) plus the run handles a task binds to.
+struct ProgramStart {
+    value: Value,
+    run: Arc<ProgramRun>,
+    session: Arc<CompiledSession>,
+}
+
+/// The spec selectors of one program start: a loaded session,
+/// or one pattern / pack on one device, optionally narrowed to
+/// a single function. Which combinations are live is
+/// `program_run`'s to refuse; the struct only carries the five
+/// picks from a call's arguments to the start, as one value.
+struct ProgramSpec<'a> {
+    session: Option<&'a str>,
+    pattern: Option<&'a str>,
+    pack: Option<&'a str>,
+    device: Option<&'a str>,
+    function: Option<&'a str>,
+}
+
+/// A task's binding to one program run (SEP-2663): the run, its
+/// session, and the start value the synchronous surface answered.
+/// The task store reads the run's terminal classification off
+/// this binding; the binding owns no execution — the run is the
+/// program worker's, exactly as on the synchronous surface.
+pub(crate) struct ProgramTask {
+    run: Arc<ProgramRun>,
+    session: Arc<CompiledSession>,
+    start: Value,
+}
+
+/// A finished program run, classified for a task's terminal
+/// state. The classification is a pure function of the run
+/// report's stop reason — the same artefact the synchronous
+/// `ache_program_stop` returns is the evidence.
+pub(crate) enum ProgramTaskOutcome {
+    /// The session ran to its own end: the terminal result value
+    /// (the start value extended with the run artefact).
+    Completed(Value),
+    /// A stop ended the run (a stop call, a disarm, the watchdog,
+    /// a tasks/cancel): no result payload.
+    Cancelled,
+    /// The run was refused mid-flight by the gate or dropped:
+    /// the JSON-RPC error object naming the refusal.
+    Failed(JsonObject),
+}
+
+impl ProgramTask {
+    /// The run's terminal outcome, or `None` while it is live.
+    pub(crate) fn outcome(&self) -> Option<ProgramTaskOutcome> {
+        let report = self
+            .run
+            .report
+            .lock()
+            .unwrap_or_else(|poison| poison.into_inner());
+        let reason = report.stop_reason.as_ref()?;
+        if reason == "stopped" {
+            return Some(ProgramTaskOutcome::Cancelled);
+        }
+        if let Some(rest) = reason.strip_prefix("gate_denied: ") {
+            // The worker formats the denial as `{code}: {message}`.
+            let (code, message) = rest.split_once(": ").unwrap_or(("request_invalid", rest));
+            return Some(ProgramTaskOutcome::Failed(
+                json!({
+                    "code": -32000,
+                    "message": message,
+                    "data": { "ache_error": code },
+                })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            ));
+        }
+        if let Some(rest) = reason.strip_prefix("session_drop: ") {
+            return Some(ProgramTaskOutcome::Failed(
+                json!({
+                    "code": -32000,
+                    "message": rest,
+                    "data": { "ache_error": "session_drop" },
+                })
+                .as_object()
+                .cloned()
+                .unwrap_or_default(),
+            ));
+        }
+        // Any other reason is the session's own end. Every ending
+        // latches the master off (the state's zero_and_disarm /
+        // on_session_drop both clear `armed`), so the terminal
+        // value's arm state is invariantly false.
+        let mut value = self.start.clone();
+        if let Some(object) = value.as_object_mut() {
+            object.insert("program".to_string(), report.to_json(&self.session));
+            object.insert("output_active".to_string(), json!(false));
+            object.insert("armed".to_string(), json!(false));
+        }
+        Some(ProgramTaskOutcome::Completed(value))
+    }
+}
+
 /// A tool dispatch failure: protocol misuse is answered with a JSON-RPC
 /// error, an operational failure with an `isError` tool result.
 enum CallError {
@@ -232,6 +345,19 @@ impl From<(i64, String)> for CallError {
     fn from(error: (i64, String)) -> CallError {
         CallError::Protocol(error.0, error.1)
     }
+}
+
+/// How a task-shaped program start was refused. The task path
+/// never invents a refusal: each variant is the synchronous
+/// surface's own outcome, in its own channel.
+pub(crate) enum TaskStartRefusal {
+    /// An operational refusal: the exact tool-result value the
+    /// synchronous `dispatch_call` answers (an `isError` result).
+    /// No task exists.
+    Outcome(Value),
+    /// A protocol refusal: the `(code, message)` the synchronous
+    /// surface answers as a JSON-RPC error. No task exists.
+    Protocol(i64, String),
 }
 
 impl Server {
@@ -292,6 +418,7 @@ impl Server {
                 seed_library().expect("the seed library validates (session::tests gate it)"),
             ),
             program: Mutex::new(None),
+            receipt_issuer: None,
         }
     }
 
@@ -351,6 +478,43 @@ impl Server {
         self
     }
 
+    /// Wire the receipt signer behind the seam (production wiring
+    /// in `lib.rs` builds it from the operator's key file).
+    #[must_use]
+    pub fn with_receipt_issuer(mut self, issuer: ReceiptIssuer) -> Server {
+        self.receipt_issuer = Some(issuer);
+        self
+    }
+
+    /// The receipt signer, when the operator configured one.
+    pub(crate) fn receipt_issuer(&self) -> Option<&ReceiptIssuer> {
+        self.receipt_issuer.as_ref()
+    }
+
+    /// Issue the receipt for a recorded gate decision, when a
+    /// signer is configured and a decision was recorded.
+    pub(crate) fn issue_receipt(&self, draft: Option<&ReceiptDraft>) -> Option<Value> {
+        let issuer = self.receipt_issuer.as_ref()?;
+        let draft = draft?;
+        Some(issuer.issue(draft, now_unix_secs()))
+    }
+
+    /// Attach the receipt for a recorded decision to a dispatch
+    /// outcome value's `_meta`, when a signer is configured and a
+    /// decision was recorded. The service moves the `_meta` into
+    /// the wire result; in every other case the value is
+    /// untouched, byte for byte.
+    pub(crate) fn attach_receipt(&self, value: &mut Value, draft: Option<ReceiptDraft>) {
+        let Some(receipt) = self.issue_receipt(draft.as_ref()) else {
+            return;
+        };
+        let mut meta = Map::new();
+        meta.insert(crate::receipt::EXTENSION_ID.to_string(), receipt);
+        if let Some(object) = value.as_object_mut() {
+            object.insert("_meta".to_string(), Value::Object(meta));
+        }
+    }
+
     fn lock_state(&self) -> MutexGuard<'_, SafetyState> {
         // A poisoned lock only means a thread panicked mid-update; the
         // state value is still coherent, so keep serving.
@@ -388,22 +552,130 @@ impl Server {
     /// A tool call is a sign of life: fire the watchdog first if the
     /// window already elapsed in silence, then count this call as
     /// the latest heartbeat.
+    // `#[allow(dead_code)]`: dead in the plain lib target only —
+    // every in-crate caller is the test battery, which drives the
+    // historical unreceipted path through this handle. Production
+    // dispatch enters via `dispatch_call_receipted` with the
+    // session's negotiated flag. Not gated to test builds: the
+    // gate-invariant battery delimits this file's production code
+    // by the test-module marker, which must stay below the
+    // battery it protects.
+    #[allow(dead_code)]
     pub(crate) fn dispatch_call(
         &self,
         name: &str,
         arguments: Option<Value>,
     ) -> Result<Value, (i64, String)> {
+        self.dispatch_call_receipted(name, arguments, false)
+    }
+
+    /// Dispatch one call, issuing a decision receipt onto the
+    /// outcome when the session negotiated the receipt extension.
+    /// The receipt is carriage only: it is attached after the
+    /// dispatch has fully decided and acted, and can change
+    /// nothing about the outcome. Protocol refusals (an earlier
+    /// layer than the gate) carry no receipt.
+    pub(crate) fn dispatch_call_receipted(
+        &self,
+        name: &str,
+        arguments: Option<Value>,
+        receipt_negotiated: bool,
+    ) -> Result<Value, (i64, String)> {
         self.trip_watchdog();
         self.lock_state().note_activity();
-        let outcome = self.dispatch(name, arguments.as_ref());
-        match outcome {
+        let mut draft: Option<ReceiptDraft> = None;
+        let outcome = self.dispatch(name, arguments.as_ref(), &mut draft);
+        let mut result = match outcome {
             Ok(value) => Ok(tool_result(&value, false)),
             Err(CallError::Operational(error)) => Ok(tool_result(&error.to_json(), true)),
             Err(CallError::Protocol(code, message)) => Err((code, message)),
+        };
+        if receipt_negotiated && let Ok(value) = result.as_mut() {
+            self.attach_receipt(value, draft);
+        }
+        result
+    }
+
+    /// Start a program for the task surface (SEP-2663): the same
+    /// watchdog/heartbeat preamble and the same validation and
+    /// gate checks as the synchronous `ache_program_run` arm, in
+    /// the same order — so a refusal is the synchronous refusal,
+    /// byte for byte, in its own channel, and no task is created
+    /// for it. On success the caller binds the returned run as a
+    /// task; the run itself is the program worker's, unchanged.
+    pub(crate) fn dispatch_program_run_task(
+        &self,
+        arguments: Option<Value>,
+        draft: &mut Option<ReceiptDraft>,
+    ) -> Result<ProgramTask, TaskStartRefusal> {
+        self.trip_watchdog();
+        self.lock_state().note_activity();
+        let args = match arguments_object(arguments.as_ref()) {
+            Ok(args) => args,
+            Err((code, message)) => return Err(TaskStartRefusal::Protocol(code, message)),
+        };
+        if let Err((code, message)) =
+            check_fields_allowed(&args, &["session", "pattern", "pack", "device", "function"])
+        {
+            return Err(TaskStartRefusal::Protocol(code, message));
+        }
+        let pick = |name: &str| -> Result<Option<String>, TaskStartRefusal> {
+            optional_string(&args, name)
+                .map_err(|(code, message)| TaskStartRefusal::Protocol(code, message))
+        };
+        let session = pick("session")?;
+        let pattern = pick("pattern")?;
+        let pack = pick("pack")?;
+        let device = pick("device")?;
+        let function = pick("function")?;
+        match self.program_run(
+            ProgramSpec {
+                session: session.as_deref(),
+                pattern: pattern.as_deref(),
+                pack: pack.as_deref(),
+                device: device.as_deref(),
+                function: function.as_deref(),
+            },
+            &Value::Object(args),
+            draft,
+        ) {
+            Ok(start) => Ok(ProgramTask {
+                run: start.run,
+                session: start.session,
+                start: start.value,
+            }),
+            Err(error) => Err(TaskStartRefusal::Outcome(tool_result(
+                &error.to_json(),
+                true,
+            ))),
         }
     }
 
-    fn dispatch(&self, name: &str, arguments: Option<&Value>) -> Result<Value, CallError> {
+    /// A task-surface call is a sign of life, exactly as a tool
+    /// call is: fire the watchdog first if the window already
+    /// elapsed in silence, then count this call as the latest
+    /// heartbeat. This is what makes polling a task a valid way
+    /// to keep its program alive — and silence still trips the
+    /// watchdog, on either surface.
+    pub(crate) fn note_task_activity(&self) {
+        self.trip_watchdog();
+        self.lock_state().note_activity();
+    }
+
+    /// The synchronous program stop, for a `tasks/cancel`: every
+    /// output zeroed on the wire and the master latched off
+    /// before the cancel answers — never a lazy flag the worker
+    /// might notice later.
+    pub(crate) fn stop_program_for_task(&self) {
+        let _ = self.program_stop();
+    }
+
+    fn dispatch(
+        &self,
+        name: &str,
+        arguments: Option<&Value>,
+        draft: &mut Option<ReceiptDraft>,
+    ) -> Result<Value, CallError> {
         match name {
             "ache_program_load" => {
                 let args = arguments_object(arguments)?;
@@ -422,13 +694,19 @@ impl Server {
                 let args = arguments_object(arguments)?;
                 check_fields_allowed(&args, &["session", "pattern", "pack", "device", "function"])?;
                 let pick = |name: &str| optional_string(&args, name);
-                Ok(self.program_run(
-                    pick("session")?.as_deref(),
-                    pick("pattern")?.as_deref(),
-                    pick("pack")?.as_deref(),
-                    pick("device")?.as_deref(),
-                    pick("function")?.as_deref(),
-                )?)
+                Ok(self
+                    .program_run(
+                        ProgramSpec {
+                            session: pick("session")?.as_deref(),
+                            pattern: pick("pattern")?.as_deref(),
+                            pack: pick("pack")?.as_deref(),
+                            device: pick("device")?.as_deref(),
+                            function: pick("function")?.as_deref(),
+                        },
+                        &Value::Object(args.clone()),
+                        draft,
+                    )?
+                    .value)
             }
             "ache_program_stop" => {
                 check_no_arguments(arguments)?;
@@ -466,7 +744,7 @@ impl Server {
             }
             "lovense_arm" => {
                 check_no_arguments(arguments)?;
-                Ok(self.arm()?)
+                Ok(self.arm(&json!({}), draft)?)
             }
             "lovense_disarm" => {
                 check_no_arguments(arguments)?;
@@ -502,7 +780,13 @@ impl Server {
                     time_ms: required_int(&args, "time_sec")?.saturating_mul(1_000),
                     toy: optional_string(&args, "toy")?,
                 };
-                Ok(self.run_output(OutputIntent::Function(intent), device.as_deref())?)
+                Ok(self.run_output(
+                    OutputIntent::Function(intent),
+                    device.as_deref(),
+                    name,
+                    &Value::Object(args.clone()),
+                    draft,
+                )?)
             }
             "lovense_pattern" => {
                 let args = arguments_object(arguments)?;
@@ -525,7 +809,13 @@ impl Server {
                     time_ms: required_int(&args, "time_sec")?.saturating_mul(1_000),
                     toy: optional_string(&args, "toy")?,
                 };
-                Ok(self.run_output(OutputIntent::Pattern(intent), device.as_deref())?)
+                Ok(self.run_output(
+                    OutputIntent::Pattern(intent),
+                    device.as_deref(),
+                    name,
+                    &Value::Object(args.clone()),
+                    draft,
+                )?)
             }
             "lovense_preset" => {
                 let args = arguments_object(arguments)?;
@@ -536,7 +826,13 @@ impl Server {
                     time_ms: required_int(&args, "time_sec")?.saturating_mul(1_000),
                     toy: optional_string(&args, "toy")?,
                 };
-                Ok(self.run_output(OutputIntent::Preset(intent), device.as_deref())?)
+                Ok(self.run_output(
+                    OutputIntent::Preset(intent),
+                    device.as_deref(),
+                    name,
+                    &Value::Object(args.clone()),
+                    draft,
+                )?)
             }
             _ => unreachable!("tool names are validated before dispatch"),
         }
@@ -748,9 +1044,18 @@ impl Server {
     }
 
     /// Arm the master toggle. Explicit, always: nothing else in the
-    /// server arms, and arming refuses without a target.
-    fn arm(&self) -> Result<Value, AcheError> {
+    /// server arms, and arming refuses without a target. The arm
+    /// precondition is itself a gate decision (gate `"arm"`): its
+    /// outcome is recorded as a receipt draft, allow or deny.
+    fn arm(&self, arguments: &Value, draft: &mut Option<ReceiptDraft>) -> Result<Value, AcheError> {
         if !self.target_configured() {
+            *draft = Some(ReceiptDraft::deny(
+                "arm",
+                "lovense_arm",
+                arguments,
+                ErrorCode::TargetUnconfigured.as_str(),
+                self.snapshot().armed,
+            ));
             return Err(AcheError::new(
                 ErrorCode::TargetUnconfigured,
                 "no target is configured; arming is refused",
@@ -761,6 +1066,13 @@ impl Server {
             state.arm();
             state.output_active()
         };
+        *draft = Some(ReceiptDraft::allow(
+            "arm",
+            "lovense_arm",
+            arguments,
+            json!({ "armed": true }),
+            true,
+        ));
         Ok(json!({
             "armed": true,
             "output_active": output_active,
@@ -900,7 +1212,14 @@ impl Server {
     /// final and sends nothing, on either path. A send failure is a
     /// session drop: output state zeroes, the master latches off, and a
     /// best-effort zero on every provider follows the failed command.
-    fn run_output(&self, intent: OutputIntent, device: Option<&str>) -> Result<Value, AcheError> {
+    fn run_output(
+        &self,
+        intent: OutputIntent,
+        device: Option<&str>,
+        tool: &str,
+        arguments: &Value,
+        draft: &mut Option<ReceiptDraft>,
+    ) -> Result<Value, AcheError> {
         let _output = self.output_lock.lock().unwrap();
         if self.score_running() {
             return Err(AcheError::new(
@@ -921,8 +1240,26 @@ impl Server {
                     body,
                     effective,
                     clamped,
-                } => (body, effective, clamped),
-                Decision::Deny(error) => return Err(error),
+                } => {
+                    *draft = Some(ReceiptDraft::allow(
+                        "decide",
+                        tool,
+                        arguments,
+                        effective.clone(),
+                        snapshot.armed,
+                    ));
+                    (body, effective, clamped)
+                }
+                Decision::Deny(error) => {
+                    *draft = Some(ReceiptDraft::deny(
+                        "decide",
+                        tool,
+                        arguments,
+                        error.code.as_str(),
+                        snapshot.armed,
+                    ));
+                    return Err(error);
+                }
             };
             return self.finish_output(
                 self.lovense.send_gate_body(&body),
@@ -939,7 +1276,34 @@ impl Server {
         // plan against its capabilities, execute through its provider.
         let target = self.resolve_device(device_id)?;
         let intent = retarget(intent, &target);
-        let plan = decide_plan(&snapshot, &intent, &target.caps())?;
+        let plan = match decide_plan(&snapshot, &intent, &target.caps()) {
+            Ok(plan) => {
+                // The gate's authorised values for this plan, in
+                // the same shape the result below carries.
+                let authorised = match target.provider {
+                    ProviderId::Lovense => lovense_wire(&plan).1,
+                    _ => plan_effective(&plan),
+                };
+                *draft = Some(ReceiptDraft::allow(
+                    "decide",
+                    tool,
+                    arguments,
+                    authorised,
+                    snapshot.armed,
+                ));
+                plan
+            }
+            Err(error) => {
+                *draft = Some(ReceiptDraft::deny(
+                    "decide",
+                    tool,
+                    arguments,
+                    error.code.as_str(),
+                    snapshot.armed,
+                ));
+                return Err(error);
+            }
+        };
         let clamped = plan.clamped();
         match target.provider {
             ProviderId::Lovense => {
@@ -1385,14 +1749,24 @@ impl Server {
     /// device (a one-binding session). Requires the armed state; the
     /// program then runs until its bound, a stop, a watchdog trip (the
     /// heartbeat is required, as for scores), or a session drop.
+    ///
+    /// The start's gate checks (the state half of the gate) record a
+    /// receipt draft: a denial at either check, and the allow at a
+    /// successful start. Refusals before the gate (unknown spec,
+    /// compile failure, busy) record none — no decision was made.
     fn program_run(
         &self,
-        session: Option<&str>,
-        pattern: Option<&str>,
-        pack: Option<&str>,
-        device: Option<&str>,
-        function: Option<&str>,
-    ) -> Result<Value, AcheError> {
+        selectors: ProgramSpec<'_>,
+        arguments: &Value,
+        draft: &mut Option<ReceiptDraft>,
+    ) -> Result<ProgramStart, AcheError> {
+        let ProgramSpec {
+            session,
+            pattern,
+            pack,
+            device,
+            function,
+        } = selectors;
         let refuse = |m: String| Err(AcheError::new(ErrorCode::RequestInvalid, m));
         let mut load_hash: Option<String> = None;
         let spec = {
@@ -1464,12 +1838,26 @@ impl Server {
         // command would meet, before a thread exists.
         let snapshot = self.snapshot();
         if !snapshot.target_configured {
+            *draft = Some(ReceiptDraft::deny(
+                "decide",
+                PROGRAM_RUN_TOOL,
+                arguments,
+                ErrorCode::TargetUnconfigured.as_str(),
+                snapshot.armed,
+            ));
             return Err(AcheError::new(
                 ErrorCode::TargetUnconfigured,
                 "no target is configured; output is impossible",
             ));
         }
         if !snapshot.armed {
+            *draft = Some(ReceiptDraft::deny(
+                "decide",
+                PROGRAM_RUN_TOOL,
+                arguments,
+                ErrorCode::NotArmed.as_str(),
+                snapshot.armed,
+            ));
             return Err(AcheError::new(
                 ErrorCode::NotArmed,
                 "the master toggle is off; call lovense_arm first (arming is always explicit)",
@@ -1514,7 +1902,7 @@ impl Server {
             self.send_stop_best_effort();
             return refuse(format!("program worker failed: {error}"));
         }
-        Ok(json!({
+        let value = json!({
             "started": true,
             "gate": {"decision": "allow"},
             "session": compiled.id,
@@ -1525,7 +1913,24 @@ impl Server {
                 "function": l.function.as_str()})).collect::<Vec<_>>(),
             "note": "heartbeat required: any tool call within the watchdog window keeps the \
                 program alive; silence trips the watchdog and zeroes every output",
-        }))
+        });
+        *draft = Some(ReceiptDraft::allow(
+            "decide",
+            PROGRAM_RUN_TOOL,
+            arguments,
+            json!({
+                "session": value["session"],
+                "session_hash": value["session_hash"],
+                "duration_ms": value["duration_ms"],
+                "lanes": value["lanes"],
+            }),
+            snapshot.armed,
+        ));
+        Ok(ProgramStart {
+            value,
+            run,
+            session: compiled,
+        })
     }
 
     /// Stop the program: ache's synchronous stop (every output zeroed,
@@ -2770,6 +3175,14 @@ fn tool_result(value: &Value, is_error: bool) -> Value {
             .to_string()
     });
     json!({ "content": [{ "type": "text", "text": text }], "isError": is_error })
+}
+
+/// The current time in Unix seconds, for receipt issuance.
+fn now_unix_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|elapsed| elapsed.as_secs())
+        .unwrap_or(0)
 }
 
 /// Whether `name` is one of the sixteen served tools. The era guard
@@ -4440,6 +4853,122 @@ mod tests {
         let bodies = bodies(&fixture);
         assert_eq!(bodies.last().unwrap()["action"], "Stop");
     }
+
+    // --- the receipt pair (ai.qompass/ache-receipt) ----------------
+
+    fn receipted_server() -> (Server, crate::receipt::ReceiptVerifyingKeys) {
+        let issuer = crate::receipt::ReceiptIssuer::from_seeds(&[7u8; 32], &[9u8; 32]);
+        let keys = issuer.verifying_keys().clone();
+        let server = server_for(Config::default()).with_receipt_issuer(issuer);
+        (server, keys)
+    }
+
+    fn receipt_of(result: &Value) -> Value {
+        result["_meta"]["ai.qompass/ache-receipt"].clone()
+    }
+
+    #[test]
+    fn a_negotiated_deny_carries_a_verifying_receipt() {
+        let (server, keys) = receipted_server();
+        // Disarmed: the gate denies not_armed, and the denial is
+        // the decision the receipt attests.
+        let result = server
+            .dispatch_call_receipted("lovense_function", Some(function_args(5)), true)
+            .expect("a result");
+        assert_eq!(result["isError"], true);
+        let receipt = receipt_of(&result);
+        assert_eq!(receipt["decision"], "deny");
+        assert_eq!(receipt["refusal"], "not_armed");
+        assert_eq!(receipt["gate"], "decide");
+        assert_eq!(receipt["tool"], "lovense_function");
+        assert_eq!(receipt["armed"], false);
+        assert_eq!(receipt["authorised"], Value::Null);
+        assert!(crate::receipt::verify_receipt(&receipt, &keys));
+    }
+
+    #[test]
+    fn a_negotiated_allow_receipt_names_the_values_actually_sent() {
+        let (server, keys) = receipted_server();
+        arm(&server);
+        let result = server
+            .dispatch_call_receipted("lovense_function", Some(function_args(5)), true)
+            .expect("a result");
+        assert_eq!(result["isError"], false);
+        let receipt = receipt_of(&result);
+        assert_eq!(receipt["decision"], "allow");
+        assert_eq!(receipt["armed"], true);
+        // The authorised values are the call's own effective values.
+        let text = result["content"][0]["text"].as_str().unwrap();
+        let sent: Value = serde_json::from_str(text).unwrap();
+        assert_eq!(receipt["authorised"], sent["effective"]);
+        assert!(crate::receipt::verify_receipt(&receipt, &keys));
+    }
+
+    #[test]
+    fn an_over_ceiling_deny_receipt_attests_the_refusal_only() {
+        let (server, keys) = receipted_server();
+        arm(&server);
+        let result = server
+            .dispatch_call_receipted("lovense_function", Some(function_args(25)), true)
+            .expect("a result");
+        assert_eq!(result["isError"], true);
+        let receipt = receipt_of(&result);
+        assert_eq!(receipt["decision"], "deny");
+        assert_eq!(receipt["refusal"], "over_ceiling");
+        assert_eq!(receipt["authorised"], Value::Null);
+        assert!(crate::receipt::verify_receipt(&receipt, &keys));
+    }
+
+    #[test]
+    fn arm_carries_its_own_receipt() {
+        let (server, keys) = receipted_server();
+        let result = server
+            .dispatch_call_receipted("lovense_arm", Some(json!({})), true)
+            .expect("a result");
+        let receipt = receipt_of(&result);
+        assert_eq!(receipt["decision"], "allow");
+        assert_eq!(receipt["gate"], "arm");
+        assert_eq!(receipt["tool"], "lovense_arm");
+        assert_eq!(receipt["authorised"], json!({ "armed": true }));
+        assert!(crate::receipt::verify_receipt(&receipt, &keys));
+    }
+
+    #[test]
+    fn without_negotiation_the_outcome_is_byte_identical() {
+        let (server, _) = receipted_server();
+        arm(&server);
+        let plain = server
+            .dispatch_call("lovense_function", Some(function_args(5)))
+            .expect("a result");
+        let unnegotiated = server
+            .dispatch_call_receipted("lovense_function", Some(function_args(5)), false)
+            .expect("a result");
+        assert_eq!(plain, unnegotiated);
+        assert!(plain.get("_meta").is_none());
+    }
+
+    #[test]
+    fn without_a_signer_negotiation_changes_nothing() {
+        let server = server_for(Config::default());
+        arm(&server);
+        let result = server
+            .dispatch_call_receipted("lovense_function", Some(function_args(5)), true)
+            .expect("a result");
+        assert!(result.get("_meta").is_none());
+    }
+
+    #[test]
+    fn a_refusal_before_the_gate_carries_no_receipt() {
+        let (server, _) = receipted_server();
+        arm(&server);
+        // An unknown session is refused at resolution, before any
+        // gate decision: no receipt is fabricated for it.
+        let result = server
+            .dispatch_call_receipted("ache_program_run", Some(json!({ "session": "nope" })), true)
+            .expect("a result");
+        assert_eq!(result["isError"], true);
+        assert!(result.get("_meta").is_none(), "no decision, no receipt");
+    }
 }
 
 // ---------------------------------------------------------------------
@@ -4993,7 +5522,7 @@ mod score_tests {
         let fixture = Quartet::new();
         let server = Server::new(Config::default(), Some(Box::new(mock)))
             .with_buttplug(Box::new(fixture.clone()));
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         (server, fixture, sent)
     }
     fn wait_for(predicate: impl Fn() -> bool) {
@@ -5247,7 +5776,10 @@ mod score_tests {
                         time_ms: 1_000,
                         toy: None
                     }),
-                    None
+                    None,
+                    "lovense_function",
+                    &json!({}),
+                    &mut None
                 )
                 .is_err()
         );
@@ -5288,7 +5820,7 @@ mod score_tests {
         wait_for(|| nonzero(&fixture.log.lock().unwrap()) == 4);
         server.stop().unwrap();
         let before = fixture.log.lock().unwrap().len();
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         std::thread::sleep(Duration::from_millis(1100));
         assert_eq!(fixture.log.lock().unwrap().len(), before);
         assert_zeroed(&fixture);
@@ -5366,7 +5898,7 @@ mod score_tests {
         let fixture = Quartet::new();
         let server = Server::new(Config::default(), Some(Box::new(mock)))
             .with_buttplug(Box::new(fixture.clone()));
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         server.start_score(&parts(30)).unwrap();
         wait_for(|| nonzero(&fixture.log.lock().unwrap()) == 4);
         fail.store(true, Ordering::SeqCst);
@@ -5443,7 +5975,7 @@ mod rumble_tests {
             rumble: rumble_config(ceiling_percent),
             ..Config::default()
         });
-        rig.0.arm().unwrap();
+        rig.0.arm(&json!({}), &mut None).unwrap();
         rig
     }
 
@@ -5522,7 +6054,7 @@ mod rumble_tests {
             intensity_ceiling: 8,
             ..Config::default()
         });
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         server.rumble_ingest(&line(1.0, 0.0, 1), 0).unwrap();
         let report = server.rumble_tick(0).unwrap();
         assert_eq!(report[0]["requested"], 20);
@@ -5614,7 +6146,7 @@ mod rumble_tests {
         server.rumble_ingest(&line(1.0, 0.0, 1), 0).unwrap();
         assert_eq!(server.rumble_tick(0).unwrap().len(), 1);
         server.stop().unwrap();
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         // Within the hold window, but the stop wiped the held value.
         assert!(server.rumble_tick(100).unwrap().is_empty());
         assert!(server.rumble_tick(500).unwrap().is_empty());
@@ -6236,6 +6768,244 @@ mod program_tests {
             "ache_program_event"
         ]));
     }
+
+    // --- the Tasks pair (SEP-2663) --------------------------------
+
+    /// Load the standard session the task tests bind to: a
+    /// pattern of `ms` on the vibrate fixture, as session `id`.
+    fn load_task_session(rig: &Rig, id: &str, ms: u64) {
+        ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": pattern("wave", "Generic", ms)}),
+        );
+        let session = json!({"format": "ache.session/v1", "id": id, "duration_ms": ms,
+            "bindings": [{"id": "v", "device": "buttplug:1", "function": "Vibrate",
+                          "source": {"pattern": "wave"}}]});
+        ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "session", "spec": session}),
+        );
+    }
+
+    fn start_task(rig: &Rig, id: &str) -> (ProgramTask, Option<ReceiptDraft>) {
+        let mut draft = None;
+        let binding = rig
+            .server
+            .dispatch_program_run_task(Some(json!({ "session": id })), &mut draft)
+            .ok()
+            .expect("an armed start binds");
+        (binding, draft)
+    }
+
+    fn poll_outcome(binding: &ProgramTask) -> ProgramTaskOutcome {
+        let start = Instant::now();
+        loop {
+            if let Some(outcome) = binding.outcome() {
+                return outcome;
+            }
+            assert!(
+                start.elapsed() < Duration::from_millis(3_000),
+                "the run did not finish"
+            );
+            std::thread::sleep(Duration::from_millis(10));
+        }
+    }
+
+    #[test]
+    fn task_start_while_disarmed_is_the_synchronous_refusal() {
+        let rig = rig();
+        load_task_session(&rig, "t1", 600);
+        // The synchronous surface's refusal for the same call.
+        let (sync_error, sync_is_error) =
+            call(&rig.server, "ache_program_run", json!({ "session": "t1" }));
+        assert!(sync_is_error);
+        assert_eq!(sync_error["error"]["code"], "not_armed");
+        // The task path refuses with the identical outcome value,
+        // creates nothing, and records the denial as a draft.
+        let mut draft = None;
+        match rig
+            .server
+            .dispatch_program_run_task(Some(json!({ "session": "t1" })), &mut draft)
+        {
+            Err(TaskStartRefusal::Outcome(value)) => {
+                assert_eq!(value["isError"], true);
+                let text = value["content"][0]["text"].as_str().unwrap();
+                let outcome: Value = serde_json::from_str(text).unwrap();
+                assert_eq!(outcome, sync_error, "refusal parity, byte for byte");
+            }
+            Err(TaskStartRefusal::Protocol(code, message)) => {
+                panic!("expected an operational refusal, got protocol {code}: {message}")
+            }
+            Ok(_) => panic!("a disarmed start must not produce a task binding"),
+        }
+        let draft = draft.expect("the gate denial is recorded");
+        assert_eq!(draft.decision, "deny");
+        assert_eq!(draft.gate, "decide");
+        assert_eq!(draft.refusal, json!("not_armed"));
+        assert!(!draft.armed);
+    }
+
+    #[test]
+    fn task_start_refused_before_the_gate_records_no_draft() {
+        let rig = rig();
+        ok(&rig.server, "lovense_arm", json!({}));
+        let mut draft = None;
+        let refused = rig
+            .server
+            .dispatch_program_run_task(Some(json!({ "session": "nope" })), &mut draft);
+        assert!(matches!(refused, Err(TaskStartRefusal::Outcome(_))));
+        assert!(draft.is_none(), "no gate decision occurred, so no draft");
+    }
+
+    #[test]
+    fn task_binding_reports_completion_with_the_run_artefact() {
+        let rig = rig();
+        load_task_session(&rig, "t2", 600);
+        ok(&rig.server, "lovense_arm", json!({}));
+        let (binding, draft) = start_task(&rig, "t2");
+        let draft = draft.expect("the start allow is recorded");
+        assert_eq!(draft.decision, "allow");
+        assert_eq!(draft.authorised["session"], "t2");
+        match poll_outcome(&binding) {
+            ProgramTaskOutcome::Completed(value) => {
+                assert_eq!(value["session"], "t2");
+                assert_eq!(value["program"]["stop_reason"], "session_duration");
+                assert_eq!(value["program"]["session_hash"], value["session_hash"]);
+                assert_eq!(value["armed"], false);
+                assert_eq!(value["output_active"], false);
+            }
+            ProgramTaskOutcome::Cancelled => panic!("a completed run must not read cancelled"),
+            ProgramTaskOutcome::Failed(_) => panic!("a completed run must not read failed"),
+        }
+    }
+
+    #[test]
+    fn task_binding_reports_a_stop_as_cancelled() {
+        let rig = rig();
+        load_task_session(&rig, "t3", 20_000);
+        ok(&rig.server, "lovense_arm", json!({}));
+        let (binding, _) = start_task(&rig, "t3");
+        ok(&rig.server, "ache_program_stop", json!({}));
+        match poll_outcome(&binding) {
+            ProgramTaskOutcome::Cancelled => {}
+            _ => panic!("a stopped run classifies as cancelled"),
+        }
+    }
+
+    #[test]
+    fn task_binding_reports_an_over_ceiling_emission_as_failed() {
+        // Adversarial: the over-ceiling request lives inside the
+        // task. The run's own gate refuses it mid-flight; the task
+        // lands failed naming the refusal, and nothing over the
+        // ceiling was ever executed.
+        let rig = rig_with(Config {
+            intensity_ceiling: 8,
+            ..Config::default()
+        });
+        let hot = json!({"format": "ache.pattern/v1", "id": "hot", "function": "Generic",
+            "sections": [{"blocks": [
+                {"kind": "linear", "bottom": 90, "top": 90, "duration_ms": 2_000}]}],
+            "loop": "once"});
+        ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "pattern", "spec": hot}),
+        );
+        let session = json!({"format": "ache.session/v1", "id": "t4", "duration_ms": 2_000,
+            "bindings": [{"id": "v", "device": "buttplug:1", "function": "Vibrate",
+                          "source": {"pattern": "hot"}}]});
+        ok(
+            &rig.server,
+            "ache_program_load",
+            json!({"kind": "session", "spec": session}),
+        );
+        ok(&rig.server, "lovense_arm", json!({}));
+        let (binding, _) = start_task(&rig, "t4");
+        match poll_outcome(&binding) {
+            ProgramTaskOutcome::Failed(error) => {
+                assert_eq!(error["data"]["ache_error"], "over_ceiling");
+            }
+            _ => panic!("an over-ceiling run classifies as failed"),
+        }
+        let status = ok(&rig.server, "lovense_status", json!({}));
+        assert_eq!(status["armed"], false, "the denial latched the master off");
+        assert_eq!(status["output_active"], false);
+        for plan in rig.executed.lock().unwrap().iter() {
+            if let AllowedOutput::Function { strength, .. } = plan {
+                assert_eq!(*strength, 0, "nothing over the ceiling was executed");
+            }
+        }
+    }
+
+    #[test]
+    fn task_store_lifecycle_over_real_bindings() {
+        use crate::tasks::{CancelAction, TaskStore};
+        let rig = rig();
+        load_task_session(&rig, "t5", 20_000);
+        ok(&rig.server, "lovense_arm", json!({}));
+        let store = TaskStore::new();
+        let (binding, _) = start_task(&rig, "t5");
+        let task = store.create(binding).expect("create under the bound");
+        let snapshot = store
+            .snapshot(&task.task_id)
+            .expect("the record reads back");
+        assert_eq!(snapshot.task.status(), rmcp::model::TaskStatus::Working);
+        // Update refuses, naming the record's actual state.
+        let error = store.update(&task.task_id).unwrap_err();
+        assert!(error.contains("not awaiting input"), "{error}");
+        // Unknown ids refuse on every task method.
+        assert!(store.snapshot("task-nope").is_none());
+        assert!(store.update("task-nope").is_err());
+        assert!(store.cancel_prepare("task-nope").is_err());
+        // Cancel of a working task: prepare, the synchronous stop,
+        // land — and the record reads cancelled.
+        assert_eq!(
+            store.cancel_prepare(&task.task_id).unwrap(),
+            CancelAction::StopWorking
+        );
+        rig.server.stop_program_for_task();
+        store.cancel_land(&task.task_id);
+        let snapshot = store
+            .snapshot(&task.task_id)
+            .expect("the record reads back");
+        assert_eq!(snapshot.task.status(), rmcp::model::TaskStatus::Cancelled);
+        // A second cancel acknowledges the landed state.
+        assert_eq!(
+            store.cancel_prepare(&task.task_id).unwrap(),
+            CancelAction::Acknowledge
+        );
+    }
+
+    #[test]
+    fn disarm_mid_task_lands_the_record_cancelled() {
+        // Adversarial: a Disarm while a task's program runs. The
+        // task must not outlive the Disarm: at the next touch the
+        // record reads cancelled, from the run's own report.
+        use crate::tasks::TaskStore;
+        let rig = rig();
+        load_task_session(&rig, "t6", 20_000);
+        ok(&rig.server, "lovense_arm", json!({}));
+        let store = TaskStore::new();
+        let (binding, _) = start_task(&rig, "t6");
+        let task = store.create(binding).expect("create");
+        ok(&rig.server, "lovense_disarm", json!({}));
+        wait_for("the disarm to end the run", 3_000, || {
+            program(&rig.server)["running"] == false
+        });
+        let snapshot = store
+            .snapshot(&task.task_id)
+            .expect("the record reads back");
+        assert_eq!(
+            snapshot.task.status(),
+            rmcp::model::TaskStatus::Cancelled,
+            "a task never outlives a Disarm"
+        );
+        let status = ok(&rig.server, "lovense_status", json!({}));
+        assert_eq!(status["armed"], false);
+        assert_eq!(status["output_active"], false);
+    }
 }
 
 // The ache.game/v1 battery: the game router behind the real server,
@@ -6294,7 +7064,7 @@ mod game_tests {
             game: game_config(ceiling_percent),
             ..Config::default()
         });
-        rig.0.arm().unwrap();
+        rig.0.arm(&json!({}), &mut None).unwrap();
         rig
     }
 
@@ -6387,7 +7157,7 @@ mod game_tests {
             game: game_config(100),
             ..Config::default()
         });
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         server
             .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
             .unwrap();
@@ -6462,7 +7232,7 @@ mod game_tests {
             .unwrap();
         assert_eq!(server.game_tick(0).unwrap().len(), 1);
         server.stop().unwrap();
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         assert!(server.game_tick(100).unwrap().is_empty());
         assert!(server.game_tick(500).unwrap().is_empty());
         assert_eq!(executed.lock().unwrap().len(), 1);
@@ -6501,7 +7271,7 @@ mod game_tests {
         };
         assert_eq!(outputs.len(), 1);
         server.stop().unwrap();
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         let (entry, _dropped) = server.game_emit(&outputs[0], epoch);
         assert_eq!(
             entry["gate"]["decision"], "deny",
@@ -6564,13 +7334,23 @@ mod game_tests {
             .program_load("session", &session, None, None)
             .unwrap();
         server
-            .program_run(Some("wave2probe-session"), None, None, None, None)
+            .program_run(
+                ProgramSpec {
+                    session: Some("wave2probe-session"),
+                    pattern: None,
+                    pack: None,
+                    device: None,
+                    function: None,
+                },
+                &json!({"session": "wave2probe-session"}),
+                &mut None,
+            )
             .unwrap();
         wait_until("program completion disarms", || {
             !server.lock_state().armed()
         });
         let before = executed.lock().unwrap().len();
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         assert!(
             server.game_tick(100).unwrap().is_empty(),
             "held game state survived the program teardown"
@@ -6599,7 +7379,7 @@ mod game_tests {
         server.start_score(&parts).unwrap();
         wait_until("score completion disarms", || !server.lock_state().armed());
         let before = executed.lock().unwrap().len();
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         assert!(
             server.game_tick(100).unwrap().is_empty(),
             "held game state survived the score teardown"
@@ -6662,7 +7442,7 @@ mod game_tests {
             game: game_config(100),
             ..Config::default()
         });
-        server.arm().unwrap();
+        server.arm(&json!({}), &mut None).unwrap();
         server
             .game_ingest(&line("threshold_stop", "arousal", 0.5, 1), 0)
             .unwrap();
@@ -6740,7 +7520,7 @@ mod game_tests {
             game: strobe_config(ceiling_percent),
             ..Config::default()
         });
-        rig.0.arm().unwrap();
+        rig.0.arm(&json!({}), &mut None).unwrap();
         rig
     }
 

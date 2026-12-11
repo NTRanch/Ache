@@ -65,6 +65,7 @@ pub mod provider_joy;
 mod provider_server_api;
 mod provider_tcode;
 mod provider_xtoys;
+mod receipt;
 #[cfg(test)]
 mod replay_tests;
 mod rumble;
@@ -72,6 +73,7 @@ mod server;
 mod service;
 mod session;
 mod state;
+mod tasks;
 #[cfg(test)]
 mod test_stub;
 mod transport;
@@ -171,6 +173,27 @@ fn serve_session(
         }
     };
     let intiface = intiface_provider(&config);
+    // The receipt signer: built only when the operator named a key
+    // file in the environment. A named-but-broken key file refuses
+    // to serve (exit 2, like a bad config) — a configured signer
+    // never silently disables.
+    let receipt_issuer = match std::env::var_os(receipt::KEY_FILE_ENV) {
+        None => None,
+        Some(path) => match receipt::ReceiptIssuer::from_key_file(std::path::Path::new(&path)) {
+            Ok(issuer) => {
+                eprintln!(
+                    "ache: receipt signer configured ({} revision {})",
+                    receipt::EXTENSION_ID,
+                    receipt::EXTENSION_REVISION
+                );
+                Some(issuer)
+            }
+            Err(error) => {
+                eprintln!("ache: {error}");
+                return EXIT_CONFIG_INVALID;
+            }
+        },
+    };
     let mut server = Server::new(config, transport)
         .with_intiface(intiface)
         .with_buttplug(buttplug)
@@ -191,6 +214,9 @@ fn serve_session(
             std::sync::Arc::new(crate::ble_transport::UnavailableTransport),
         );
         server = server.with_joy(Box::new(joy));
+    }
+    if let Some(issuer) = receipt_issuer {
+        server = server.with_receipt_issuer(issuer);
     }
     let server = Arc::new(server);
     // The ache.rumble/v1 live input: only when the operator turned it
