@@ -38,9 +38,9 @@ use std::time::Duration;
 use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, ContentBlock,
-    CreateTaskResult, ErrorCode, GetTaskParams, GetTaskResult, Implementation, InitializeResult,
-    ListToolsResult, MetaObject, ProtocolVersion, ServerCapabilities, Tool, ToolAnnotations,
-    UpdateTaskParams,
+    CreateTaskResult, ErrorCode, ExtensionCapabilities, GetTaskParams, GetTaskResult,
+    Implementation, InitializeResult, ListToolsResult, MetaObject, ProtocolVersion,
+    ServerCapabilities, Tool, ToolAnnotations, UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer};
@@ -119,9 +119,20 @@ impl ServerHandler for AcheService {
             .build();
         // The receipt extension is advertised only when a signer
         // is configured: advertising an extension the server
-        // cannot honour would be a false claim.
+        // cannot honour would be a false claim. The declaration
+        // MERGES into the builder-built map rather than replacing
+        // it: `enable_tasks()` has already placed the tasks
+        // extension there, and rmcp refuses every `tasks/*` call
+        // when the server's own advertised capabilities lack that
+        // entry — replacing the map silently darkened the whole
+        // task surface in exactly the signer sessions the receipt
+        // extension exists for (the pair_wire signer lifecycle
+        // failure, diagnosed in the pair's build record).
         if self.server.receipt_issuer().is_some() {
-            info.capabilities.extensions = Some(receipt::advertised_extensions());
+            info.capabilities
+                .extensions
+                .get_or_insert_with(ExtensionCapabilities::new)
+                .extend(receipt::advertised_extensions());
         }
         info.server_info = Implementation::new(SERVER_NAME, SERVER_VERSION);
         info.instructions = Some(INSTRUCTIONS.into());
@@ -462,6 +473,60 @@ mod tests {
         assert!(
             without.meta.is_none(),
             "no receipt, no meta — the baseline shape"
+        );
+    }
+
+    /// Build the service over a default-config server, with or
+    /// without a receipt signer — the two `get_info` postures.
+    fn service_with_signer(signer: bool) -> AcheService {
+        let config = crate::config::Config::default();
+        let transport = crate::transport::from_config(&config);
+        let mut server = Server::new(config, transport);
+        if signer {
+            server = server.with_receipt_issuer(crate::receipt::ReceiptIssuer::from_seeds(
+                &[7u8; 32], &[9u8; 32],
+            ));
+        }
+        AcheService::new(Arc::new(server))
+    }
+
+    #[test]
+    fn get_info_with_signer_advertises_tasks_and_receipt_extensions() {
+        // Validation: the discover payload in a signer session
+        // carries BOTH extensions — the tasks entry the builder
+        // placed and the receipt declaration merged beside it.
+        let info = service_with_signer(true).get_info();
+        assert!(
+            info.capabilities.supports_tasks(),
+            "the tasks extension survives the receipt merge"
+        );
+        let extensions = info
+            .capabilities
+            .extensions
+            .expect("a signer session advertises extensions");
+        let receipt = extensions
+            .get(receipt::EXTENSION_ID)
+            .expect("the receipt extension is advertised");
+        assert_eq!(
+            receipt.get("revision"),
+            Some(&Value::String(receipt::EXTENSION_REVISION.to_string()))
+        );
+    }
+
+    #[test]
+    fn get_info_without_signer_advertises_tasks_but_never_receipt() {
+        // Adversarial: no signer configured — the receipt
+        // extension must NOT be claimed (the server cannot honour
+        // it), while the tasks advertisement stands untouched.
+        let info = service_with_signer(false).get_info();
+        assert!(info.capabilities.supports_tasks());
+        let extensions = info
+            .capabilities
+            .extensions
+            .expect("the tasks extension is advertised");
+        assert!(
+            !extensions.contains_key(receipt::EXTENSION_ID),
+            "no signer, no receipt advertisement"
         );
     }
 }
