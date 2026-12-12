@@ -1,0 +1,8 @@
+{
+  "mcpServers": {
+    "ache": {
+      "command": "/opt/ache/bin/ache",
+      "args": []
+    }
+  }
+}
