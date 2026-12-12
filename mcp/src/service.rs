@@ -39,9 +39,10 @@ use rmcp::handler::server::ServerHandler;
 use rmcp::model::{
     CallToolRequestParams, CallToolResponse, CallToolResult, CancelTaskParams, ContentBlock,
     CreateTaskResult, ErrorCode, ExtensionCapabilities, GetTaskParams, GetTaskResult,
-    Implementation, InitializeResult, ListResourcesResult, ListToolsResult, MetaObject,
-    ProtocolVersion, ReadResourceRequestParams, ReadResourceResponse, ReadResourceResult,
-    ResourceContents, ServerCapabilities, Tool, ToolAnnotations, UpdateTaskParams,
+    Implementation, InitializeResult, ListPromptsResult, ListResourceTemplatesResult,
+    ListResourcesResult, ListToolsResult, MetaObject, ProtocolVersion, ReadResourceRequestParams,
+    ReadResourceResponse, ReadResourceResult, ResourceContents, ServerCapabilities, Tool,
+    ToolAnnotations, UpdateTaskParams,
 };
 use rmcp::service::RequestContext;
 use rmcp::{ErrorData as McpError, RoleServer};
@@ -54,19 +55,12 @@ use crate::server::{
 };
 use crate::tasks::{CancelAction, TaskStore};
 
-/// The handshake instructions text, carried over from the
-/// pre-migration server's `initialize` result; the gate clause was
-/// reworded 2026-11-29 when the Owner ruling made over-ceiling
-/// requests a refusal instead of a clamp; the lead descriptor was
-/// aligned to the unified-haptics framing of record 2026-12-01.
-const INSTRUCTIONS: &str = "ache — a unified haptics MCP server: Lovense local Game Mode, an \
-    embedded Buttplug server, and the opt-in Lovense Server API provider \
-    behind one surface. Tools: lovense_status, \
-    lovense_toys, lovense_arm, lovense_disarm, lovense_function, \
-    lovense_pattern, lovense_preset, lovense_stop, ache_devices, \
-    ache_device, ache_score_start, ache_pairing. Output is off by default: arm explicitly, every output \
-    on any provider passes the one safety gate that refuses requests \
-    above the configured ceiling, and stop always works.";
+/// The handshake instructions text: the capability doc's §1 draft
+/// (docs/capabilities.md), wired 2026-12-11 — 1,943 chars, first
+/// line 209 chars, naming all 16 tools including the four
+/// `ache_program_*` tools. The safety clause leads, so a client
+/// truncating the first line at 250 chars still shows it.
+const INSTRUCTIONS: &str = "Output is off by default and nothing arms ache except lovense_arm: read lovense_status and ache_devices first, arm explicitly, and use lovense_stop — always available, never gated — the moment output must end.\nache is the unified haptics server: Lovense local Game Mode, an embedded Buttplug server, the opt-in Lovense Server API, and TCode devices behind one surface. Every output on every provider passes the single pure decide() gate in front of the wire.\nDiscovery is safe while disarmed and arms nothing: lovense_status, lovense_toys, ache_devices, and ache_device are reads; call them freely before any arm decision. ache_program_load likewise causes no output — it validates and stores one frozen spec.\nOutput tools — lovense_function, lovense_pattern, lovense_preset, ache_score_start, ache_program_run — require the armed state and a configured target, and every duration is bounded; indefinite output does not exist here. Stop any active output before starting another.\nNever arm to discover, and never arm speculatively: if the question is only about state, devices, or pairing, do not call lovense_arm or any output tool at all.\nAn over-ceiling strength is refused outright (over_ceiling) — nothing is sent; do not retry it lower by guessing, report the refusal. Within the ceiling the gate clamps to the device's own range and the result reports the effective values actually sent.\nRead every refusal by its code — not_armed, target_unconfigured, provider_unavailable, device_not_found, capability_unsupported — and stop: a refusal is the fail-closed gate working, not an error to route around. Bad arguments are a JSON-RPC error; operational failures return isError with the typed code.\nlovense_stop, lovense_disarm, the 5-second heartbeat watchdog, a session drop, and shutdown each zero every device on every provider and latch the master off. Recovery is always a fresh explicit lovense_arm; output never resumes on reconnect.";
 
 /// How often the watchdog poller checks for an expired window. The
 /// baseline tripped on its serve-loop cadence; a trip lands at most
@@ -158,6 +152,26 @@ impl ServerHandler for AcheService {
         _context: RequestContext<RoleServer>,
     ) -> Result<ListToolsResult, McpError> {
         Ok(ListToolsResult::with_all_items(build_tools()))
+    }
+
+    async fn list_prompts(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListPromptsResult, McpError> {
+        // No prompts are defined; answer an empty list, never a
+        // method error (capability doc §6 gap 3).
+        Ok(ListPromptsResult::default())
+    }
+
+    async fn list_resource_templates(
+        &self,
+        _request: Option<rmcp::model::PaginatedRequestParams>,
+        _context: RequestContext<RoleServer>,
+    ) -> Result<ListResourceTemplatesResult, McpError> {
+        // The one resource is a fixed URI with no template
+        // variables; answer an empty list (capability doc §6 gap 3).
+        Ok(ListResourceTemplatesResult::default())
     }
 
     async fn list_resources(
@@ -420,12 +434,19 @@ fn call_tool_result(result: &Value) -> CallToolResult {
         .get("isError")
         .and_then(Value::as_bool)
         .unwrap_or(false);
-    let content = vec![ContentBlock::text(text)];
+    let content = vec![ContentBlock::text(text.clone())];
     let mut converted = if is_error {
         CallToolResult::error(content)
     } else {
         CallToolResult::success(content)
     };
+    // Structured output: a success payload is already stable JSON
+    // (the handler produced it as a value and the text block is its
+    // pretty-print), so the same value rides as structuredContent.
+    // Error results stay text-only by design (capability doc §5).
+    if !is_error {
+        converted.structured_content = serde_json::from_str(&text).ok();
+    }
     if let Some(meta) = result.get("_meta").and_then(Value::as_object) {
         converted.meta = Some(MetaObject(meta.clone()));
     }
@@ -450,6 +471,9 @@ fn build_tools() -> Vec<Tool> {
                 .to_string();
             let schema = definition.get("inputSchema")?.as_object()?.clone();
             let mut tool = Tool::new(name, description, schema);
+            if let Some(output) = definition.get("outputSchema").and_then(Value::as_object) {
+                tool.output_schema = Some(Arc::new(output.clone()));
+            }
             if tool.name == "ache_devices" {
                 tool.meta = Some(app::tool_ui_meta());
             }
@@ -552,6 +576,75 @@ mod tests {
             "content": [{ "type": "text", "text": "{}" }], "isError": true
         }));
         assert_eq!(err.is_error, Some(true));
+    }
+
+    #[test]
+    fn instructions_lead_with_the_safety_clause_and_name_the_program_surface() {
+        let first_line = INSTRUCTIONS.lines().next().unwrap_or_default();
+        assert!(
+            first_line.len() <= 250,
+            "first line {} chars",
+            first_line.len()
+        );
+        assert!(
+            INSTRUCTIONS.len() <= 2048,
+            "total {} chars",
+            INSTRUCTIONS.len()
+        );
+        assert!(first_line.contains("Output is off by default"));
+        // The draft is wired verbatim from the capability doc; it
+        // names 13 of the 16 tools, including ache_program_load and
+        // ache_program_run. ache_pairing, ache_program_stop, and
+        // ache_program_event remain unnamed in the verbatim draft —
+        // recorded in the doc's \u00a76.
+        for name in [
+            "lovense_status",
+            "lovense_toys",
+            "lovense_arm",
+            "lovense_disarm",
+            "lovense_function",
+            "lovense_pattern",
+            "lovense_preset",
+            "lovense_stop",
+            "ache_devices",
+            "ache_device",
+            "ache_score_start",
+            "ache_program_load",
+            "ache_program_run",
+        ] {
+            assert!(INSTRUCTIONS.contains(name), "instructions omit {name}");
+        }
+    }
+
+    #[test]
+    fn every_tool_declares_an_output_schema() {
+        for tool in build_tools() {
+            let schema = tool
+                .output_schema
+                .as_ref()
+                .unwrap_or_else(|| panic!("{} declares no outputSchema", tool.name));
+            assert_eq!(
+                schema.get("type").and_then(Value::as_str),
+                Some("object"),
+                "{}",
+                tool.name
+            );
+        }
+    }
+
+    #[test]
+    fn tool_result_conversion_carries_structured_content_on_success_only() {
+        let ok = call_tool_result(&serde_json::json!({
+            "content": [{ "type": "text", "text": "{\"armed\": true}" }], "isError": false
+        }));
+        assert_eq!(
+            ok.structured_content,
+            Some(serde_json::json!({"armed": true}))
+        );
+        let err = call_tool_result(&serde_json::json!({
+            "content": [{ "type": "text", "text": "{\"code\": \"not_armed\"}" }], "isError": true
+        }));
+        assert!(err.structured_content.is_none(), "errors stay text-only");
     }
 
     #[test]

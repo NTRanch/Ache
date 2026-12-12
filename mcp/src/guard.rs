@@ -208,6 +208,16 @@ fn classify(line: &[u8]) -> Verdict {
         // answered it, and never reaches the SDK (whose handler
         // would refuse it once the session is established).
         "ping" => Verdict::Reply(json!({"jsonrpc": "2.0", "id": id, "result": {}})),
+        // Empty-list hygiene (capability doc §6 gap 3): ache
+        // defines no prompts and no resource templates, and both
+        // capabilities stay undeclared — but era clients probing
+        // the lists get empty lists, not a -32601 method error.
+        "prompts/list" => {
+            Verdict::Reply(json!({"jsonrpc": "2.0", "id": id, "result": {"prompts": []}}))
+        }
+        "resources/templates/list" => {
+            Verdict::Reply(json!({"jsonrpc": "2.0", "id": id, "result": {"resourceTemplates": []}}))
+        }
         "server/discover" | "tools/list" | "resources/list" => Verdict::Forward,
         "tools/call" => classify_call(id, object.get("params")),
         // The Tasks extension's methods (SEP-2663) forward
@@ -634,9 +644,19 @@ mod tests {
 
     #[test]
     fn unknown_methods_get_the_baseline_wording() {
-        let frame = reply(r#"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#);
+        let frame = reply(r#"{"jsonrpc":"2.0","id":1,"method":"prompts/get"}"#);
         assert_eq!(frame["error"]["code"], METHOD_NOT_FOUND);
-        assert_eq!(frame["error"]["message"], "unknown method `prompts/list`");
+        assert_eq!(frame["error"]["message"], "unknown method `prompts/get`");
+    }
+
+    #[test]
+    fn prompt_and_template_lists_answer_empty_not_method_not_found() {
+        let frame = reply(r#"{"jsonrpc":"2.0","id":1,"method":"prompts/list"}"#);
+        assert_eq!(frame["result"], json!({"prompts": []}));
+        assert!(frame.get("error").is_none());
+        let frame = reply(r#"{"jsonrpc":"2.0","id":2,"method":"resources/templates/list"}"#);
+        assert_eq!(frame["result"], json!({"resourceTemplates": []}));
+        assert!(frame.get("error").is_none());
     }
 
     #[test]
