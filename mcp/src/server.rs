@@ -6135,10 +6135,20 @@ mod rumble_tests {
         let runs = [replay(), replay(), replay()];
         assert_eq!(runs[0], runs[1]);
         assert_eq!(runs[1], runs[2]);
-        // The actual transcript is left in target/ as gate evidence
-        // (and for review when it diverges from the golden).
-        let actual = concat!(env!("CARGO_MANIFEST_DIR"), "/target/rumble-replay-v1.txt");
-        std::fs::write(actual, &runs[0]).unwrap();
+        // The actual transcript is left in the build directory as gate
+        // evidence (and for review when it diverges from the golden).
+        // The directory is derived, not assumed to be
+        // CARGO_MANIFEST_DIR/target: walk up from the running test
+        // binary to the target root cargo marks with CACHEDIR.TAG, so
+        // the evidence lands correctly under a moved CARGO_TARGET_DIR,
+        // the default, and either build-dir layout.
+        let exe = std::env::current_exe().unwrap();
+        let target_dir = exe
+            .ancestors()
+            .find(|dir| dir.join("CACHEDIR.TAG").is_file())
+            .expect("test binary runs from inside a cargo target directory");
+        let actual = target_dir.join("rumble-replay-v1.txt");
+        std::fs::write(&actual, &runs[0]).unwrap();
         assert_eq!(
             runs[0], GOLDEN,
             "replay diverged from the recorded golden transcript"
