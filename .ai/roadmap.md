@@ -83,9 +83,9 @@ superseding the brief's original Buttplug out-of-scope line.
 - [ ] R-403 Declared-vs-detected access (EFLO) check passes: no tool exceeds its annotations
   - verify: test -s docs/evidence/R-403-eflo.md
   - evidence:
-- [ ] R-404 Registry/release packaging builds from a clean checkout
+- [x] R-404 Registry/release packaging builds from a clean checkout
   - verify: cd mcp && cargo package --locked
-  - evidence:
+  - evidence: 1 verify commands, all exit 0 at 2026-12-14T07:31:56Z
 
 ## Phase 5 — Docs
 - [x] R-501 README documents install, usage, and verification (amended 2026-10-27: as ache, both providers)
