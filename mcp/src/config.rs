@@ -5,7 +5,7 @@
 //! S1 note: `intensity_ceiling` and `watchdog_secs` are parsed, validated,
 //! and reported only. They bind output from S2, when an output path exists.
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use serde::Deserialize;
 
@@ -18,6 +18,29 @@ use crate::rumble::{self, Mapping, Motor, RumbleConfig, SourceRegistration};
 /// (Renamed from `LOVENSE_MCP_CONFIG` in the ache unification; the old
 /// name is no longer read — see the merge report's breaking changes.)
 pub const CONFIG_ENV: &str = "ACHE_MCP_CONFIG";
+
+/// The XDG config file consulted when `ACHE_MCP_CONFIG` is unset:
+/// `$XDG_CONFIG_HOME/ache/ache.toml`, falling back to
+/// `~/.config/ache/ache.toml` when `XDG_CONFIG_HOME` is unset or
+/// empty (the XDG base-directory rule). `None` when neither
+/// variable yields a home.
+pub fn xdg_config_path() -> Option<PathBuf> {
+    xdg_config_path_from(
+        std::env::var_os("XDG_CONFIG_HOME"),
+        std::env::var_os("HOME"),
+    )
+}
+
+fn xdg_config_path_from(
+    xdg: Option<std::ffi::OsString>,
+    home: Option<std::ffi::OsString>,
+) -> Option<PathBuf> {
+    let base = match xdg {
+        Some(dir) if !dir.is_empty() => PathBuf::from(dir),
+        _ => PathBuf::from(home?).join(".config"),
+    };
+    Some(base.join("ache").join("ache.toml"))
+}
 /// Default device-scan window for the Buttplug provider, milliseconds.
 pub const BUTTPLUG_SCAN_MS_DEFAULT: u32 = 1500;
 pub const BUTTPLUG_SCAN_MS_MIN: u32 = 100;
@@ -2361,5 +2384,46 @@ mod joy_config_tests {
         assert!(Config::from_toml_str("[joy]\nenabled = true\ntoken = \"x\"\n").is_err());
         assert!(Config::from_toml_str("[joy]\nmtu = 9999\n").is_err());
         assert!(Config::from_toml_str("[joy]\nservice_uuid = \"nope\"\n").is_err());
+    }
+}
+
+#[cfg(test)]
+mod xdg_path_tests {
+    use super::*;
+
+    #[test]
+    fn xdg_path_prefers_xdg_config_home() {
+        let p = xdg_config_path_from(
+            Some("/tmp/xdg".into()),
+            Some("/home/op".into()),
+        );
+        assert_eq!(p, Some(PathBuf::from("/tmp/xdg/ache/ache.toml")));
+    }
+
+    #[test]
+    fn xdg_path_falls_back_to_home_config() {
+        let p = xdg_config_path_from(None, Some("/home/op".into()));
+        assert_eq!(
+            p,
+            Some(PathBuf::from("/home/op/.config/ache/ache.toml"))
+        );
+    }
+
+    #[test]
+    fn xdg_path_empty_xdg_falls_back() {
+        let p = xdg_config_path_from(Some("".into()), Some("/home/op".into()));
+        assert_eq!(
+            p,
+            Some(PathBuf::from("/home/op/.config/ache/ache.toml"))
+        );
+    }
+
+    #[test]
+    fn xdg_path_no_home_is_none() {
+        assert_eq!(xdg_config_path_from(None, None), None);
+        assert_eq!(
+            xdg_config_path_from(Some("/tmp/xdg".into()), None),
+            Some(PathBuf::from("/tmp/xdg/ache/ache.toml"))
+        );
     }
 }

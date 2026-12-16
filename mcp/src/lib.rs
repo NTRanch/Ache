@@ -95,12 +95,27 @@ const EXIT_CONFIG_INVALID: u8 = 2;
 /// Exit status when stdio itself fails.
 const EXIT_IO_FAILED: u8 = 1;
 
-/// The stdio server: load the config named by `ACHE_MCP_CONFIG`
-/// (or the defaults), then serve one session over real stdin/stdout.
+/// The stdio server: load the config named by `ACHE_MCP_CONFIG`,
+/// else the XDG config file (`$XDG_CONFIG_HOME/ache/ache.toml`)
+/// when one exists, else the defaults; then serve one session
+/// over real stdin/stdout.
 pub fn run_stdio() -> ExitCode {
     // Fail closed: refuse to serve under a config that does not validate.
     let config = match std::env::var_os(CONFIG_ENV) {
-        None => Config::default(),
+        // No explicit file: fall back to the XDG config file when
+        // one exists, else the compiled defaults. A present XDG
+        // file that fails validation refuses, exactly like an
+        // explicitly named one — fail closed either way.
+        None => match crate::config::xdg_config_path() {
+            Some(path) if path.is_file() => match Config::load(&path) {
+                Ok(config) => config,
+                Err(error) => {
+                    eprintln!("{}", error.to_json());
+                    return ExitCode::from(EXIT_CONFIG_INVALID);
+                }
+            },
+            _ => Config::default(),
+        },
         Some(path) => match Config::load(std::path::Path::new(&path)) {
             Ok(config) => config,
             Err(error) => {
