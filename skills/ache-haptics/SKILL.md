@@ -15,6 +15,8 @@ description: >-
   Trigger keywords: ache, haptics MCP, lovense_arm, decide() gate,
   intensity ceiling, over_ceiling, send_stop_strict, Buttplug,
   XToys webhook, TCode, ache.rumble/v1.
+metadata:
+  content_label: nsfw
 ---
 
 # Ache — unified haptics, gated
