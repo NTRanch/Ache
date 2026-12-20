@@ -1,5 +1,9 @@
 # Changelog
 
+## Unreleased — 2026-12-19
+
+- GQ-03 card cure (2026-12-19): the agent card’s ceiling language now states the safety contract of record — over-ceiling requests are refused outright by decide() and nothing is sent (within the ceiling, a target’s own narrower range still clamps) — replacing the stale “clamped in code” / “gate-clamped” wording; `manifest_agreement.rs` now fails if the card’s ceiling language diverges from that contract phrase.
+
 ## Unreleased — 2026-12-11
 
 - Fleet shape cure (2026-12-11): canonical Apache-2.0 LICENSE (holder: Nice Thoughts Ranch); agent-card invocation now names the /opt install path of record; identity stamps restamped to the landing commit.
