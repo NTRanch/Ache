@@ -55,7 +55,7 @@ Community work also exists:
 None of them — official included — enforces our safety contract,
 separates lanes, or carries a mock-transport test ladder. That
 contract is this server's reason to exist: not first existence,
-but the only decide()-gated, ceiling-clamped, watchdog-guarded
+but the only decide()-gated, ceiling-bound, watchdog-guarded
 surface on this route. Under the estate's graduation rule this is
 a server, not a skill: it holds live connection state and
 enforces a decide()-class safety gate.
@@ -84,9 +84,10 @@ configuration, never constants treated as truth.**
 - Master toggle defaults **off**. Output is possible only in the
   armed state, and arming is always an explicit tool call, never
   a side effect of connecting or discovering.
-- Intensity ceiling defaults to 20 and is clamped **in code** on
-  every outbound value (the probe already proved this shape:
-  an armed request for 25 hit the wire as 20).
+- Intensity ceiling defaults to 20 and is enforced **in code** as
+  a refusal bound on every outbound value (Owner ruling 2026-11-29
+  — the gate no longer clamps: an armed request for 25 is refused
+  outright, and nothing hits the wire).
 - Stop is synchronous, zeroes every feature, is callable in any
   state, and is never itself gated by the arm state.
 - Reconnect never resumes output. A dropped session zeroes
@@ -95,8 +96,8 @@ configuration, never constants treated as truth.**
 - Heartbeat watchdog (default 5 s): while output is active,
   silence past the window zeroes output.
 - Every output call passes a pure `decide(state, request)` gate
-  in the flowguard shape: allow (possibly clamped) or deny with
-  a reason. A deny is final; there is no override parameter.
+  in the flowguard shape: allow or deny with a reason — never
+  clamp. A deny is final; there is no override parameter.
 
 ## Tools (v1: 8, well under the 25-tool budget)
 
@@ -106,7 +107,7 @@ configuration, never constants treated as truth.**
 - `lovense_arm` — explicit master-on. Refuses without a target.
 - `lovense_disarm` — master-off; zeroes output synchronously.
 - `lovense_function` — one function call (e.g. Vibrate) with
-  strength and duration, clamped by decide().
+  strength and duration, gated by decide() (over-ceiling refused).
 - `lovense_pattern` — a Pattern rule, validated (strength count,
   interval floor, feature letters) before it can reach the wire.
 - `lovense_preset` — a named preset from the Remote app.
@@ -114,7 +115,7 @@ configuration, never constants treated as truth.**
 
 Every tool carries full schema `properties` and annotations per
 the Tiger Style MCP rules; every result reports the effective
-(clamped) values actually sent — no hidden behavior.
+values actually sent — no hidden behavior.
 
 ## Configuration
 

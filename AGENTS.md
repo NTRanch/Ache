@@ -9,7 +9,7 @@ Ache is NTRanch's unified haptics MCP server: one gated tool surface for using t
 This contract is the product. Every output on every provider passes through the one pure `decide()` gate, and cross-provider refusal parity is tested, not promised:
 
 - Master toggle defaults **OFF**.
-- Intensity ceiling is clamped on every outbound value; over-ceiling requests are refused outright, fail-closed — never silently clamped into compliance as a substitute for refusal where the record requires refusal.
+- Intensity ceiling is a refusal bound, not a clamp: an over-ceiling request is refused outright by `decide()`, fail-closed (Owner ruling 2026-11-29 — the gate no longer clamps). No outbound value is ever silently clamped into compliance.
 - Stop is synchronous and callable in any state.
 - Reconnect never resumes output.
 - 5-second heartbeat watchdog.
