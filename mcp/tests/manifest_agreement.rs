@@ -91,3 +91,39 @@ fn card_declares_no_a2a_endpoint_and_carries_invocation() {
         }
     }
 }
+
+#[test]
+fn card_ceiling_language_matches_the_safety_contract() {
+    // The safety contract of record (skills/ache-haptics/SKILL.md §3 and
+    // mcp/COMPLIANCE.md): a requested strength above the configured
+    // ceiling is REFUSED outright with `over_ceiling` and nothing is
+    // sent — never clamped. Only a target's own narrower range clamps,
+    // and only within the ceiling. The card must not drift back to the
+    // stale clamp wording (GQ-03, cured 2026-12-19).
+    let card = read_json(".well-known/agent-card.json");
+    let mut prose = String::new();
+    prose.push_str(card["description"].as_str().expect("card description"));
+    for skill in card["skills"].as_array().expect("card skills") {
+        prose.push_str(skill["description"].as_str().expect("skill description"));
+        prose.push('\n');
+    }
+    let prose = prose.to_lowercase();
+    assert!(
+        prose.contains("above the configured ceiling is refused outright"),
+        "card must state the contract: over-ceiling refused outright"
+    );
+    assert!(
+        prose.contains("nothing is sent"),
+        "card must state the contract: nothing is sent on refusal"
+    );
+    for forbidden in [
+        "intensity ceiling clamped in code",
+        "gate-clamped",
+        "strengths are clamped to the configured ceiling",
+    ] {
+        assert!(
+            !prose.contains(forbidden),
+            "card carries stale ceiling wording: {forbidden}"
+        );
+    }
+}
