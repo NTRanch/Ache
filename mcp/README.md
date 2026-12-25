@@ -116,6 +116,7 @@ is refused with -32022; newline-delimited JSON-RPC on stdio):
 | `ache_program_run` | Run one loaded program (a session, a pattern on one device, or a pack on one TCode device). Requires the armed state; every proposed command passes `decide()` at emission time. One program at a time; heartbeat required. |
 | `ache_program_stop` | Stop the running program with the synchronous stop: every output on every provider zeroed (TCode devices get DSTOP), the master latched off, then the run artefact. Always available. |
 | `ache_program_event` | Send one named event to the running program: a control (`press`/`release`/`toggle`, or `slider` with a value clamped to the variable's range), a pre-registered external input, or a device presence report. Intensities never arrive from outside. |
+| `ache_program_from_hits` | Compile a production's declared hit spans (impact/freeze/settle frames at the production fps) into one frozen `ache.pattern/v1` spec and return it: a one-frame pulse at full intensity on the impact frame, a hold through the freeze, a falling ramp through the settle, rest between hits. Spec-only: nothing is loaded or executed — load the returned spec with `ache_program_load`. Causes no output; safe while disarmed. |
 
 Errors are typed (`{"error": {"code", "class", "message"}}`). The
 unification added three codes: `provider_unavailable` (a provider
@@ -131,7 +132,7 @@ entry, or a failed read).
 Every tool's description, input schema properties, and
 annotations, transcribed from the server's own tool
 definitions (`src/server.rs`, the single source behind the
-`tools/list` response) at 1.6.1 — all 16 tools in
+`tools/list` response) at 1.6.1 — all 17 tools in
 `TOOL_NAMES`, including the program-engine tools and
 `ache_score_start` added since the 1.0.0 transcription.
 Required properties are marked with `*`; all other
@@ -285,6 +286,18 @@ Inputs:
 - `value` (number): slider only.
 
 Annotations: readOnlyHint=false, destructiveHint=false, idempotentHint=false.
+
+### `ache_program_from_hits`
+
+Compile a production's declared hit spans into one frozen ache.pattern/v1 spec and return it: each hit (impact_frame, freeze_frames, settle_frames at the production `fps`, 1..=240) becomes a one-frame pulse at full intensity on its frame's millisecond position (frame × 1000 / fps, rounded half up), a hold through the freeze, and a falling ramp through the settle, with rest between hits. Hits must be monotonic and non-overlapping. Spec-only: nothing is loaded, started, or executed — pass the returned spec to ache_program_load to load it. Causes no output; safe while disarmed.
+
+Inputs:
+- `id*` (string): The pattern id to create.
+- `function` (string): The function the pattern drives. Default Vibrate.
+- `fps*` (integer): The production's frame rate.
+- `hits*` (array): Declared hit spans, in frame order; each `{impact_frame*, freeze_frames*, settle_frames*}` in frames.
+
+Annotations: readOnlyHint=true, destructiveHint=false, idempotentHint=true.
 
 ### Error codes (complete)
 

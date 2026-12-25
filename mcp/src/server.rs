@@ -41,7 +41,7 @@ use crate::decide::{
 };
 use crate::error::{AcheError, ErrorCode};
 use crate::game::{self, GameEvent};
-use crate::pattern::{EXPRESSION_TICK_MS, Function, Pattern};
+use crate::pattern::{EXPRESSION_TICK_MS, Function, HitSpan, Pattern, pattern_from_hits};
 use crate::provider::{Device, DeviceProvider, InertProvider, LovenseProvider, ProviderId};
 use crate::provider_server_api::{NoPairing, PairingProvider};
 use crate::provider_tcode::TcodeProvider;
@@ -72,7 +72,7 @@ const INVALID_PARAMS: i64 = -32602;
 
 /// Every tool the server serves, in `tools/list` order. The original
 /// eight keep their positions; the unified tools append.
-pub(crate) const TOOL_NAMES: [&str; 16] = [
+pub(crate) const TOOL_NAMES: [&str; 17] = [
     "lovense_status",
     "lovense_toys",
     "lovense_arm",
@@ -89,6 +89,7 @@ pub(crate) const TOOL_NAMES: [&str; 16] = [
     "ache_program_run",
     "ache_program_stop",
     "ache_program_event",
+    "ache_program_from_hits",
 ];
 
 pub struct Server {
@@ -725,6 +726,29 @@ impl Server {
                     ),
                 };
                 Ok(self.program_event(&kind, &name, value)?)
+            }
+            "ache_program_from_hits" => {
+                let args = arguments_object(arguments)?;
+                check_fields_allowed(&args, &["id", "function", "fps", "hits"])?;
+                let id = required_string(&args, "id")?;
+                let function = match optional_string(&args, "function")? {
+                    Some(name) => Function::parse(&name)?,
+                    None => Function::Vibrate,
+                };
+                let fps = required_int(&args, "fps")?;
+                let fps = u32::try_from(fps).map_err(|_| {
+                    (INVALID_PARAMS, "`fps` must be an integer in 1..=240".to_string())
+                })?;
+                let hits: Vec<HitSpan> =
+                    serde_json::from_value(args.get("hits").cloned().unwrap_or(Value::Null))
+                        .map_err(|e| (INVALID_PARAMS, format!("invalid hits: {e}")))?;
+                let pattern = pattern_from_hits(&id, function, fps, &hits)?;
+                Ok(json!({
+                    "spec": serde_json::to_value(pattern.spec())
+                        .expect("a typed spec always serializes"),
+                    "hash": pattern.hash(),
+                    "total_ms": pattern.total_ms(),
+                }))
             }
             "ache_score_start" => {
                 let args = arguments_object(arguments)?;
@@ -2835,6 +2859,37 @@ pub(crate) fn tool_list() -> Value {
         "annotations": {"title": "Program event", "readOnlyHint": false,
             "destructiveHint": false, "idempotentHint": false, "openWorldHint": true}
     });
+    let program_from_hits = json!({
+        "name": "ache_program_from_hits",
+        "description": "Compile a production's declared hit spans into one frozen \
+            ache.pattern/v1 spec and return it: each hit (impact_frame, freeze_frames, \
+            settle_frames at the production `fps`, 1..=240) becomes a one-frame pulse \
+            at full intensity on its frame's millisecond position (frame × 1000 / fps, \
+            rounded half up), a hold through the freeze, and a falling ramp through \
+            the settle, with rest between hits. Hits must be monotonic and \
+            non-overlapping. Spec-only: nothing is loaded, started, or executed — \
+            pass the returned spec to ache_program_load to load it. Causes no \
+            output; safe while disarmed.",
+        "inputSchema": {"type": "object", "additionalProperties": false, "required": ["id", "fps", "hits"],
+            "properties": {
+                "id": {"type": "string", "description": "The pattern id to create."},
+                "function": {"type": "string",
+                    "enum": Function::ALL.iter().map(|f| f.as_str()).collect::<Vec<_>>(),
+                    "description": "The function the pattern drives. Default Vibrate."},
+                "fps": {"type": "integer", "minimum": 1, "maximum": 240,
+                    "description": "The production's frame rate."},
+                "hits": {"type": "array", "minItems": 1,
+                    "items": {"type": "object", "additionalProperties": false,
+                        "required": ["impact_frame", "freeze_frames", "settle_frames"], "properties": {
+                            "impact_frame": {"type": "integer", "minimum": 0},
+                            "freeze_frames": {"type": "integer", "minimum": 0},
+                            "settle_frames": {"type": "integer", "minimum": 0}
+                        }},
+                    "description": "Declared hit spans, in frame order."}
+            }},
+        "annotations": {"title": "Compile program from hits", "readOnlyHint": true,
+            "destructiveHint": false, "idempotentHint": true, "openWorldHint": false}
+    });
     let mut list = json!([
         {
             "name": "lovense_status",
@@ -3097,6 +3152,7 @@ pub(crate) fn tool_list() -> Value {
         program_run,
         program_stop,
         program_event,
+        program_from_hits,
     ]);
     if let Some(tools) = list.as_array_mut() {
         for tool in tools.iter_mut() {
@@ -3127,7 +3183,7 @@ fn output_schema(name: &str) -> Value {
         .unwrap_or_else(|| json!({"type": "object"}))
 }
 
-const OUTPUT_SCHEMAS_JSON: &str = r###"{"lovense_status": {"type": "object", "properties": {"program": {"type": ["object", "null"]}, "score_running": {"type": "boolean"}, "state": {"type": "string"}, "transport": {"type": "string"}, "target": {"type": ["object", "null"]}, "armed": {"type": "boolean"}, "output_active": {"type": "boolean"}, "session_health": {"type": "string"}, "watchdog_trips": {"type": "integer"}, "last_event": {"type": ["string", "null"]}, "intensity_ceiling": {"type": "integer"}, "watchdog_secs": {"type": "integer"}, "output_path": {"type": "string"}, "note": {"type": "string"}, "providers": {"type": "object"}, "server": {"type": "object", "properties": {"name": {"type": "string"}, "version": {"type": "string"}}, "required": ["name", "version"]}}, "required": ["armed", "intensity_ceiling", "state", "transport", "output_active", "watchdog_secs", "providers", "server"]}, "lovense_toys": {"type": "object", "properties": {"transport": {"type": "string"}, "source": {"type": "string"}, "count": {"type": "integer"}, "toys": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "type": {"type": ["string", "null"]}, "battery": {"type": ["integer", "null"]}, "functions": {"type": ["array", "null"], "items": {"type": "string"}}}, "required": ["id", "name"]}}}, "required": ["transport", "source", "count", "toys"]}, "lovense_arm": {"type": "object", "properties": {"armed": {"type": "boolean"}, "output_active": {"type": "boolean"}, "intensity_ceiling": {"type": "integer"}, "watchdog_secs": {"type": "integer"}}, "required": ["armed", "output_active", "intensity_ceiling", "watchdog_secs"]}, "lovense_disarm": {"type": "object", "properties": {"armed": {"type": "boolean"}, "output_active": {"type": "boolean"}, "stop_sent": {"type": "boolean"}}, "required": ["armed", "output_active", "stop_sent"]}, "lovense_function": {"type": "object", "properties": {"sent": {"type": "boolean"}, "gate": {"type": "object", "properties": {"decision": {"type": "string"}, "clamped": {"type": "boolean"}}, "required": ["decision"]}, "effective": {"type": "object"}, "provider": {"type": "string"}, "device": {"type": "string"}, "command": {}}, "required": ["sent", "gate", "effective"]}, "lovense_pattern": {"type": "object", "properties": {"sent": {"type": "boolean"}, "gate": {"type": "object", "properties": {"decision": {"type": "string"}, "clamped": {"type": "boolean"}}, "required": ["decision"]}, "effective": {"type": "object"}, "provider": {"type": "string"}, "device": {"type": "string"}, "command": {}}, "required": ["sent", "gate", "effective"]}, "lovense_preset": {"type": "object", "properties": {"sent": {"type": "boolean"}, "gate": {"type": "object", "properties": {"decision": {"type": "string"}, "clamped": {"type": "boolean"}}, "required": ["decision"]}, "effective": {"type": "object"}, "provider": {"type": "string"}, "device": {"type": "string"}, "command": {}}, "required": ["sent", "gate", "effective"]}, "lovense_stop": {"type": "object", "properties": {"armed": {"type": "boolean"}, "output_active": {"type": "boolean"}, "stop_sent": {"type": "boolean"}, "effective": {"type": "object", "properties": {"action": {"type": "string"}, "strength": {"type": "integer"}, "time_ms": {"type": "integer"}, "toy": {"type": "string"}}, "required": ["action", "strength"]}}, "required": ["armed", "output_active", "stop_sent", "effective"]}, "ache_devices": {"type": "object", "properties": {"count": {"type": "integer"}, "devices": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "provider": {"type": "string"}, "name": {"type": "string"}, "kind": {"type": ["string", "null"]}, "battery": {"type": ["integer", "null"]}, "capabilities": {"type": "array", "items": {"type": "object", "properties": {"feature": {"type": "string"}, "max": {"type": ["integer", "null"]}, "native": {"type": "string"}, "steps": {"type": ["integer", "null"]}}, "required": ["feature", "max", "native", "steps"]}}, "capability_source": {"type": "string"}, "action_bindings": {"type": "array"}, "route_reductions": {"type": "array"}, "class_marks": {"type": "array"}, "diagnostics": {}}, "required": ["id", "provider", "name", "capabilities"]}}, "providers": {"type": "object"}}, "required": ["count", "devices", "providers"]}, "ache_device": {"type": "object", "properties": {"id": {"type": "string"}, "provider": {"type": "string"}, "name": {"type": "string"}, "kind": {"type": ["string", "null"]}, "battery": {"type": ["integer", "null"]}, "capabilities": {"type": "array", "items": {"type": "object", "properties": {"feature": {"type": "string"}, "max": {"type": ["integer", "null"]}, "native": {"type": "string"}, "steps": {"type": ["integer", "null"]}}, "required": ["feature", "max", "native", "steps"]}}, "capability_source": {"type": "string"}, "action_bindings": {"type": "array"}, "route_reductions": {"type": "array"}, "class_marks": {"type": "array"}, "diagnostics": {}}, "required": ["id", "provider", "name", "capabilities"]}, "ache_score_start": {"type": "object", "properties": {"gate": {"type": "object", "properties": {"decision": {"type": "string"}}, "required": ["decision"]}, "parts": {"type": "array", "items": {"type": "object", "properties": {"device": {"type": "string"}, "segments": {"type": "array", "items": {"type": "object", "properties": {"effective": {"type": "object"}, "clamped": {"type": "boolean"}}, "required": ["effective", "clamped"]}}}, "required": ["device", "segments"]}}, "started": {"type": "boolean"}}, "required": ["gate", "parts", "started"]}, "ache_pairing": {"type": "object", "properties": {"provider": {"type": "string"}, "enabled": {"type": "boolean"}, "token_present": {"type": "boolean"}, "uid_present": {"type": "boolean"}, "paired": {"type": "boolean"}, "qr_issued": {"type": "boolean"}, "note": {"type": "string"}, "qr": {"type": "object", "properties": {"qr_code": {"type": "string"}, "code": {"type": ["string", "null"]}}, "required": ["qr_code"]}}, "required": ["note"]}, "ache_program_load": {"type": "object", "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "hash": {"type": "string"}, "function": {"type": "string"}, "total_ms": {"type": "integer"}, "channels": {"type": "array", "items": {"type": "string"}}, "controls": {"type": "array"}, "duration_ms": {"type": "integer"}, "lanes": {"type": "array"}, "advisories": {"type": "array"}}, "required": ["kind", "id", "hash"]}, "ache_program_run": {"type": "object", "properties": {"started": {"type": "boolean"}, "gate": {"type": "object", "properties": {"decision": {"type": "string"}}, "required": ["decision"]}, "session": {"type": "string"}, "session_hash": {"type": "string"}, "duration_ms": {"type": "integer"}, "lanes": {"type": "array", "items": {"type": "object", "properties": {"binding": {"type": "string"}, "device": {"type": "string"}, "function": {"type": "string"}}, "required": ["binding", "device"]}}, "note": {"type": "string"}}, "required": ["started", "session", "session_hash", "duration_ms", "lanes"]}, "ache_program_stop": {"type": "object", "properties": {"armed": {"type": "boolean"}, "output_active": {"type": "boolean"}, "stop_sent": {"type": "boolean"}, "program": {"type": ["object", "null"], "properties": {"session": {"type": "string"}, "session_hash": {"type": "string"}, "duration_ms": {"type": "integer"}, "t_ms": {"type": "integer"}, "commands": {"type": "integer"}, "clamps": {"type": "integer"}, "stop_reason": {"type": ["string", "null"]}, "stream_hash": {"type": ["string", "null"]}, "log": {"type": "array", "items": {"type": "string"}}, "refusal": {"type": "object"}}, "required": ["session", "commands", "clamps"]}}, "required": ["armed", "output_active", "stop_sent", "program"]}, "ache_program_event": {"type": "object", "properties": {"stopped": {"type": "boolean"}, "stop_sent": {"type": "boolean"}, "armed": {"type": "boolean"}, "queued": {"type": "boolean"}, "delivered_at": {"type": "string"}}}}"###;
+const OUTPUT_SCHEMAS_JSON: &str = r###"{"lovense_status": {"type": "object", "properties": {"program": {"type": ["object", "null"]}, "score_running": {"type": "boolean"}, "state": {"type": "string"}, "transport": {"type": "string"}, "target": {"type": ["object", "null"]}, "armed": {"type": "boolean"}, "output_active": {"type": "boolean"}, "session_health": {"type": "string"}, "watchdog_trips": {"type": "integer"}, "last_event": {"type": ["string", "null"]}, "intensity_ceiling": {"type": "integer"}, "watchdog_secs": {"type": "integer"}, "output_path": {"type": "string"}, "note": {"type": "string"}, "providers": {"type": "object"}, "server": {"type": "object", "properties": {"name": {"type": "string"}, "version": {"type": "string"}}, "required": ["name", "version"]}}, "required": ["armed", "intensity_ceiling", "state", "transport", "output_active", "watchdog_secs", "providers", "server"]}, "lovense_toys": {"type": "object", "properties": {"transport": {"type": "string"}, "source": {"type": "string"}, "count": {"type": "integer"}, "toys": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "name": {"type": "string"}, "type": {"type": ["string", "null"]}, "battery": {"type": ["integer", "null"]}, "functions": {"type": ["array", "null"], "items": {"type": "string"}}}, "required": ["id", "name"]}}}, "required": ["transport", "source", "count", "toys"]}, "lovense_arm": {"type": "object", "properties": {"armed": {"type": "boolean"}, "output_active": {"type": "boolean"}, "intensity_ceiling": {"type": "integer"}, "watchdog_secs": {"type": "integer"}}, "required": ["armed", "output_active", "intensity_ceiling", "watchdog_secs"]}, "lovense_disarm": {"type": "object", "properties": {"armed": {"type": "boolean"}, "output_active": {"type": "boolean"}, "stop_sent": {"type": "boolean"}}, "required": ["armed", "output_active", "stop_sent"]}, "lovense_function": {"type": "object", "properties": {"sent": {"type": "boolean"}, "gate": {"type": "object", "properties": {"decision": {"type": "string"}, "clamped": {"type": "boolean"}}, "required": ["decision"]}, "effective": {"type": "object"}, "provider": {"type": "string"}, "device": {"type": "string"}, "command": {}}, "required": ["sent", "gate", "effective"]}, "lovense_pattern": {"type": "object", "properties": {"sent": {"type": "boolean"}, "gate": {"type": "object", "properties": {"decision": {"type": "string"}, "clamped": {"type": "boolean"}}, "required": ["decision"]}, "effective": {"type": "object"}, "provider": {"type": "string"}, "device": {"type": "string"}, "command": {}}, "required": ["sent", "gate", "effective"]}, "lovense_preset": {"type": "object", "properties": {"sent": {"type": "boolean"}, "gate": {"type": "object", "properties": {"decision": {"type": "string"}, "clamped": {"type": "boolean"}}, "required": ["decision"]}, "effective": {"type": "object"}, "provider": {"type": "string"}, "device": {"type": "string"}, "command": {}}, "required": ["sent", "gate", "effective"]}, "lovense_stop": {"type": "object", "properties": {"armed": {"type": "boolean"}, "output_active": {"type": "boolean"}, "stop_sent": {"type": "boolean"}, "effective": {"type": "object", "properties": {"action": {"type": "string"}, "strength": {"type": "integer"}, "time_ms": {"type": "integer"}, "toy": {"type": "string"}}, "required": ["action", "strength"]}}, "required": ["armed", "output_active", "stop_sent", "effective"]}, "ache_devices": {"type": "object", "properties": {"count": {"type": "integer"}, "devices": {"type": "array", "items": {"type": "object", "properties": {"id": {"type": "string"}, "provider": {"type": "string"}, "name": {"type": "string"}, "kind": {"type": ["string", "null"]}, "battery": {"type": ["integer", "null"]}, "capabilities": {"type": "array", "items": {"type": "object", "properties": {"feature": {"type": "string"}, "max": {"type": ["integer", "null"]}, "native": {"type": "string"}, "steps": {"type": ["integer", "null"]}}, "required": ["feature", "max", "native", "steps"]}}, "capability_source": {"type": "string"}, "action_bindings": {"type": "array"}, "route_reductions": {"type": "array"}, "class_marks": {"type": "array"}, "diagnostics": {}}, "required": ["id", "provider", "name", "capabilities"]}}, "providers": {"type": "object"}}, "required": ["count", "devices", "providers"]}, "ache_device": {"type": "object", "properties": {"id": {"type": "string"}, "provider": {"type": "string"}, "name": {"type": "string"}, "kind": {"type": ["string", "null"]}, "battery": {"type": ["integer", "null"]}, "capabilities": {"type": "array", "items": {"type": "object", "properties": {"feature": {"type": "string"}, "max": {"type": ["integer", "null"]}, "native": {"type": "string"}, "steps": {"type": ["integer", "null"]}}, "required": ["feature", "max", "native", "steps"]}}, "capability_source": {"type": "string"}, "action_bindings": {"type": "array"}, "route_reductions": {"type": "array"}, "class_marks": {"type": "array"}, "diagnostics": {}}, "required": ["id", "provider", "name", "capabilities"]}, "ache_score_start": {"type": "object", "properties": {"gate": {"type": "object", "properties": {"decision": {"type": "string"}}, "required": ["decision"]}, "parts": {"type": "array", "items": {"type": "object", "properties": {"device": {"type": "string"}, "segments": {"type": "array", "items": {"type": "object", "properties": {"effective": {"type": "object"}, "clamped": {"type": "boolean"}}, "required": ["effective", "clamped"]}}}, "required": ["device", "segments"]}}, "started": {"type": "boolean"}}, "required": ["gate", "parts", "started"]}, "ache_pairing": {"type": "object", "properties": {"provider": {"type": "string"}, "enabled": {"type": "boolean"}, "token_present": {"type": "boolean"}, "uid_present": {"type": "boolean"}, "paired": {"type": "boolean"}, "qr_issued": {"type": "boolean"}, "note": {"type": "string"}, "qr": {"type": "object", "properties": {"qr_code": {"type": "string"}, "code": {"type": ["string", "null"]}}, "required": ["qr_code"]}}, "required": ["note"]}, "ache_program_load": {"type": "object", "properties": {"kind": {"type": "string"}, "id": {"type": "string"}, "hash": {"type": "string"}, "function": {"type": "string"}, "total_ms": {"type": "integer"}, "channels": {"type": "array", "items": {"type": "string"}}, "controls": {"type": "array"}, "duration_ms": {"type": "integer"}, "lanes": {"type": "array"}, "advisories": {"type": "array"}}, "required": ["kind", "id", "hash"]}, "ache_program_run": {"type": "object", "properties": {"started": {"type": "boolean"}, "gate": {"type": "object", "properties": {"decision": {"type": "string"}}, "required": ["decision"]}, "session": {"type": "string"}, "session_hash": {"type": "string"}, "duration_ms": {"type": "integer"}, "lanes": {"type": "array", "items": {"type": "object", "properties": {"binding": {"type": "string"}, "device": {"type": "string"}, "function": {"type": "string"}}, "required": ["binding", "device"]}}, "note": {"type": "string"}}, "required": ["started", "session", "session_hash", "duration_ms", "lanes"]}, "ache_program_stop": {"type": "object", "properties": {"armed": {"type": "boolean"}, "output_active": {"type": "boolean"}, "stop_sent": {"type": "boolean"}, "program": {"type": ["object", "null"], "properties": {"session": {"type": "string"}, "session_hash": {"type": "string"}, "duration_ms": {"type": "integer"}, "t_ms": {"type": "integer"}, "commands": {"type": "integer"}, "clamps": {"type": "integer"}, "stop_reason": {"type": ["string", "null"]}, "stream_hash": {"type": ["string", "null"]}, "log": {"type": "array", "items": {"type": "string"}}, "refusal": {"type": "object"}}, "required": ["session", "commands", "clamps"]}}, "required": ["armed", "output_active", "stop_sent", "program"]}, "ache_program_event": {"type": "object", "properties": {"stopped": {"type": "boolean"}, "stop_sent": {"type": "boolean"}, "armed": {"type": "boolean"}, "queued": {"type": "boolean"}, "delivered_at": {"type": "string"}}}, "ache_program_from_hits": {"type": "object", "properties": {"spec": {"type": "object"}, "hash": {"type": "string"}, "total_ms": {"type": "integer"}}, "required": ["spec", "hash", "total_ms"]}}"###;
 
 /// Tools that take no arguments accept absent, null, and `{}`; any
 /// field is refused, naming (a bounded list of) the fields.
@@ -3245,7 +3301,7 @@ fn now_unix_secs() -> u64 {
         .unwrap_or(0)
 }
 
-/// Whether `name` is one of the sixteen served tools. The era guard
+/// Whether `name` is one of the seventeen served tools. The era guard
 /// asks before forwarding a `tools/call`; dispatch trusts it.
 pub(crate) fn is_known_tool(name: &str) -> bool {
     TOOL_NAMES.contains(&name)
@@ -3337,7 +3393,11 @@ mod tests {
             let read_only = tool["annotations"]["readOnlyHint"].as_bool().unwrap();
             let expected = matches!(
                 tool["name"].as_str().unwrap(),
-                "lovense_status" | "lovense_toys" | "ache_devices" | "ache_device"
+                "lovense_status"
+                    | "lovense_toys"
+                    | "ache_devices"
+                    | "ache_device"
+                    | "ache_program_from_hits"
             );
             assert_eq!(read_only, expected, "{}", tool["name"]);
         }
@@ -3355,6 +3415,40 @@ mod tests {
                 .len(),
             10
         );
+    }
+
+    #[test]
+    fn program_from_hits_compiles_a_spec_and_loads_nothing() {
+        let server = server_for(Config::default());
+        let (body, is_error) = payload(&call(
+            &server,
+            "ache_program_from_hits",
+            json!({"id": "hits", "fps": 24, "hits": [
+                {"impact_frame": 10, "freeze_frames": 6, "settle_frames": 17}
+            ]}),
+        ));
+        assert!(!is_error, "{body}");
+        assert_eq!(body["spec"]["format"], "ache.pattern/v1");
+        assert_eq!(body["spec"]["id"], "hits");
+        assert_eq!(body["total_ms"], 1417);
+        assert_eq!(body["hash"].as_str().unwrap().len(), 64);
+        // The pulse block (after the 417 ms rest) is one frame at 24 fps.
+        let blocks = &body["spec"]["sections"][0]["blocks"];
+        assert_eq!(blocks[0]["duration_ms"], 417);
+        assert_eq!(blocks[1]["duration_ms"], 41);
+        // Spec-only: nothing was loaded into the program library.
+        assert_eq!(status_of(&server)["program"], Value::Null);
+        // Non-monotonic hits are refused, and nothing is loaded then either.
+        let (_, is_error) = payload(&call(
+            &server,
+            "ache_program_from_hits",
+            json!({"id": "hits", "fps": 24, "hits": [
+                {"impact_frame": 48, "freeze_frames": 4, "settle_frames": 8},
+                {"impact_frame": 10, "freeze_frames": 6, "settle_frames": 17}
+            ]}),
+        ));
+        assert!(is_error);
+        assert_eq!(status_of(&server)["program"], Value::Null);
     }
 
     #[test]
@@ -5766,8 +5860,9 @@ mod score_tests {
             "{body}"
         );
         assert!(!server.score_running(), "a refused score never starts");
-        // 1.4.0: the four ache_program_* tools append after the twelve.
-        assert_eq!(TOOL_NAMES.len(), 16);
+        // 1.4.0: the four ache_program_* tools append after the twelve;
+        // ache_program_from_hits appends as the seventeenth.
+        assert_eq!(TOOL_NAMES.len(), 17);
         server.stop().unwrap();
         assert_zeroed(&fixture);
     }
@@ -6825,7 +6920,8 @@ mod program_tests {
             "ache_program_load",
             "ache_program_run",
             "ache_program_stop",
-            "ache_program_event"
+            "ache_program_event",
+            "ache_program_from_hits"
         ]));
     }
 

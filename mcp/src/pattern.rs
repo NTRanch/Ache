@@ -349,7 +349,6 @@ impl Pattern {
         self.total_ms
     }
 
-    #[cfg(test)]
     pub fn spec(&self) -> &PatternSpec {
         &self.spec
     }
@@ -381,6 +380,131 @@ impl Pattern {
             _ => unreachable!("load() admits exactly one body"),
         }
     }
+}
+
+// --- hit-span compiler (anime-studio intake, Phase 3) ---------------
+//
+// Production workflow adapted from anime-studio by seeconever (MIT).
+//
+// A production's declared hit spans (the hit anatomy: impact, freeze,
+// settle) compile to a frozen `ache.pattern/v1` spec: the impact
+// lands as a one-frame pulse at full intensity, the freeze holds
+// that intensity, the settle ramps it back to zero, and the spans
+// sit on the production's frame grid at rest (top 0) between hits.
+// The compiler is pure: it returns a validated `Pattern` and never
+// loads, starts, or executes anything.
+
+/// One declared hit: the frame the impact lands on, and the lengths
+/// of the freeze (hold) and settle (ramp) that follow it, in frames.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct HitSpan {
+    pub impact_frame: u32,
+    pub freeze_frames: u32,
+    pub settle_frames: u32,
+}
+
+/// Frame rates the hit compiler accepts (a production's fps: 24
+/// unless its spec says otherwise).
+pub const HIT_FPS_MIN: u32 = 1;
+pub const HIT_FPS_MAX: u32 = 240;
+/// The pulse and the freeze hold at full intensity; the settle ramps
+/// back to zero. Runtime ceilings still apply at the gate.
+pub const HIT_INTENSITY: u8 = 100;
+
+/// The millisecond position of a frame boundary: `frame × 1000 /
+/// fps`, rounded half up. Block durations are differences of
+/// boundary positions, so a pulse lands exactly on its frame's
+/// position and rounding never accumulates across a pattern.
+fn frame_boundary_ms(frame: u64, fps: u32) -> u64 {
+    (frame * 1000 + u64::from(fps) / 2) / u64::from(fps)
+}
+
+/// Compile declared hit spans at `fps` into a validated pattern.
+/// Refuses: an fps outside 1..=240, an empty hit list, and hits that
+/// are not monotonic (each impact must land at or after the frame
+/// the previous hit's settle ends). Every other pattern rule is
+/// enforced by `Pattern::load` on the produced spec.
+pub fn pattern_from_hits(
+    id: &str,
+    function: Function,
+    fps: u32,
+    hits: &[HitSpan],
+) -> Result<Pattern> {
+    if !(HIT_FPS_MIN..=HIT_FPS_MAX).contains(&fps) {
+        return invalid(format!(
+            "fps {fps} must be within {HIT_FPS_MIN}..={HIT_FPS_MAX}"
+        ));
+    }
+    if hits.is_empty() {
+        return invalid("hits must not be empty");
+    }
+    let block = |kind: BlockKind, top: u8, falling: bool, from: u64, to: u64| Block {
+        kind,
+        top,
+        bottom: 0,
+        duration_ms: frame_boundary_ms(to, fps) - frame_boundary_ms(from, fps),
+        speed: 1.0,
+        loops: 1,
+        falling,
+    };
+    let mut blocks: Vec<Block> = Vec::new();
+    let mut cursor: u64 = 0; // first frame not yet covered
+    for (i, hit) in hits.iter().enumerate() {
+        let impact = u64::from(hit.impact_frame);
+        if impact < cursor {
+            return invalid(format!(
+                "hit {i}: impact frame {impact} precedes frame {cursor}, \
+                 the end of the previous hit — hits must be monotonic and non-overlapping"
+            ));
+        }
+        if impact > cursor {
+            blocks.push(block(BlockKind::Square, 0, false, cursor, impact));
+        }
+        let freeze_end = impact + 1 + u64::from(hit.freeze_frames);
+        let settle_end = freeze_end + u64::from(hit.settle_frames);
+        blocks.push(block(
+            BlockKind::Square,
+            HIT_INTENSITY,
+            false,
+            impact,
+            impact + 1,
+        ));
+        if hit.freeze_frames > 0 {
+            blocks.push(block(
+                BlockKind::Square,
+                HIT_INTENSITY,
+                false,
+                impact + 1,
+                freeze_end,
+            ));
+        }
+        if hit.settle_frames > 0 {
+            blocks.push(block(
+                BlockKind::Linear,
+                HIT_INTENSITY,
+                true,
+                freeze_end,
+                settle_end,
+            ));
+        }
+        cursor = settle_end;
+    }
+    Pattern::load(PatternSpec {
+        format: PATTERN_FORMAT.to_string(),
+        id: id.to_string(),
+        function,
+        sections: Some(vec![Section { blocks }]),
+        scripted: None,
+        loop_policy: LoopPolicy::Once,
+        provenance: Some(Provenance {
+            source: Some(
+                "Production workflow adapted from anime-studio by seeconever (MIT)".to_string(),
+            ),
+            title: None,
+            creator: None,
+        }),
+    })
 }
 
 fn validate_sections(sections: &[Section]) -> Result<u64> {
@@ -738,6 +862,88 @@ mod tests {
         assert!(
             Pattern::from_json(&spec).is_err(),
             "the tick is not author-settable"
+        );
+    }
+
+    // --- hit-span compiler (anime-studio intake, Phase 3) ------------
+
+    fn hit(impact_frame: u32, freeze_frames: u32, settle_frames: u32) -> HitSpan {
+        HitSpan {
+            impact_frame,
+            freeze_frames,
+            settle_frames,
+        }
+    }
+
+    #[test]
+    fn hits_compile_to_pulse_hold_ramp_on_the_frame_grid() {
+        // The HIT_34 freeze/settle (6/17) landing on frame 10 at
+        // 24 fps: the pulse sits at round(10 × 1000 / 24) = 417 ms.
+        let p = pattern_from_hits("hits", Function::Vibrate, 24, &[hit(10, 6, 17)]).unwrap();
+        let blocks = &p.spec().sections.as_ref().unwrap()[0].blocks;
+        let durations: Vec<u64> = blocks.iter().map(|b| b.duration_ms).collect();
+        // rest 0→417, pulse 417→458, freeze 458→708, settle 708→1417.
+        assert_eq!(durations, vec![417, 41, 250, 709]);
+        assert_eq!(blocks[0].top, 0);
+        assert_eq!(blocks[1].top, HIT_INTENSITY);
+        assert_eq!(blocks[2].top, HIT_INTENSITY);
+        assert_eq!(blocks[3].kind, BlockKind::Linear);
+        assert!(blocks[3].falling);
+        assert_eq!(p.total_ms(), 1417);
+        // The sampled curve agrees: rest, then full through the
+        // freeze, and the ramp's last millisecond is back at zero.
+        let s = p.sample(1, 0);
+        assert_eq!(s.len(), 1417);
+        assert!(s[..417].iter().all(|v| *v == 0));
+        assert!(s[417..708].iter().all(|v| *v == HIT_INTENSITY));
+        assert_eq!(s[708], HIT_INTENSITY);
+        assert_eq!(s[1416], 0);
+    }
+
+    #[test]
+    fn hits_multiple_hits_keep_absolute_frame_positions() {
+        let p = pattern_from_hits(
+            "hits",
+            Function::Vibrate,
+            24,
+            &[hit(10, 6, 17), hit(48, 4, 8)],
+        )
+        .unwrap();
+        let blocks = &p.spec().sections.as_ref().unwrap()[0].blocks;
+        assert_eq!(blocks.len(), 8);
+        // The second pulse lands at round(48 × 1000 / 24) = 2000 ms:
+        // the rest block between the hits spans 1417..2000.
+        let rest = &blocks[4];
+        assert_eq!(rest.top, 0);
+        assert_eq!(rest.duration_ms, 2000 - 1417);
+        assert_eq!(p.total_ms(), 2542); // the frame-61 boundary
+        // The produced spec round-trips through the JSON loader with
+        // the same content hash (it passes pattern validation whole).
+        let reparsed = Pattern::from_json(&serde_json::to_value(p.spec()).unwrap()).unwrap();
+        assert_eq!(reparsed.hash(), p.hash());
+    }
+
+    #[test]
+    fn hits_refuse_empty_bad_fps_and_non_monotonic() {
+        assert!(pattern_from_hits("h", Function::Vibrate, 24, &[]).is_err());
+        assert!(pattern_from_hits("h", Function::Vibrate, 0, &[hit(0, 1, 1)]).is_err());
+        assert!(pattern_from_hits("h", Function::Vibrate, 241, &[hit(0, 1, 1)]).is_err());
+        // Out of order.
+        assert!(
+            pattern_from_hits("h", Function::Vibrate, 24, &[hit(48, 4, 8), hit(10, 6, 17)])
+                .is_err()
+        );
+        // Overlapping: frame 20 lands inside the first hit's settle
+        // (which ends at frame 34).
+        assert!(
+            pattern_from_hits("h", Function::Vibrate, 24, &[hit(10, 6, 17), hit(20, 4, 8)])
+                .is_err()
+        );
+        // Adjacent is fine: the second impact lands exactly where
+        // the first hit's settle ends.
+        assert!(
+            pattern_from_hits("h", Function::Vibrate, 24, &[hit(10, 6, 17), hit(34, 4, 8)])
+                .is_ok()
         );
     }
 }

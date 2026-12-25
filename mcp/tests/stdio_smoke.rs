@@ -161,6 +161,7 @@ fn stdio_smoke_over_mock_transport() {
             "ache_program_run",
             "ache_program_stop",
             "ache_program_event",
+            "ache_program_from_hits",
         ]
     );
     // Status: mock, disarmed, nothing active.
