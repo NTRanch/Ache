@@ -1,5 +1,14 @@
 {
   "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "_meta": {
+    "io.modelcontextprotocol.registry/publisher-provided": {
+      "io.github.NTRanch/ache/generated-from": {
+        "date": "2026-12-27",
+        "generator": "gunsmith 0.16.0",
+        "sourceCommit": "4308de0"
+      }
+    }
+  },
   "description": "ache: a unified haptics MCP server: Lovense + Buttplug.io behind one surface, gated by decide()",
   "name": "io.github.NTRanch/ache",
   "packages": [
