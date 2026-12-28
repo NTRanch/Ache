@@ -4363,6 +4363,156 @@ mod tests {
         }
     }
 
+    // --- item 9 (AIRI leg a): the driver swap gate --------------------
+    //
+    // The driver abstraction of record is `DeviceProvider`
+    // (provider.rs): one core, backends held as
+    // `Arc<dyn DeviceProvider>`, routing by unified device id. This
+    // test is the swap proof the census verdict stands on: two
+    // different backends take the same slot in turn, the core code
+    // above them does not change, and the ache law — no output
+    // before arm, over-ceiling refused with nothing executed,
+    // synchronous stop latching off — holds identically on both.
+    // The second backend also fails an execute on demand: the core
+    // surfaces it as the typed session-drop refusal, never a hang
+    // or panic, and nothing resumes afterwards.
+
+    use crate::provider::{Capability, ProviderProbe};
+
+    /// An independent second backend for the swap gate: one device,
+    /// records every plan, counts zeros, fails execute on demand.
+    #[derive(Clone, Default)]
+    struct SwapBackend {
+        executed: Arc<Mutex<Vec<AllowedOutput>>>,
+        zeros: Arc<Mutex<u32>>,
+        fail: Arc<std::sync::atomic::AtomicBool>,
+    }
+
+    impl DeviceProvider for SwapBackend {
+        fn probe(&self) -> ProviderProbe {
+            ProviderProbe {
+                provider: ProviderId::Buttplug,
+                state: "mock",
+                available: true,
+                note: "swap-gate fixture backend".to_string(),
+            }
+        }
+
+        fn discover(&self) -> Result<Vec<Device>, AcheError> {
+            Ok(vec![Device {
+                id: "buttplug:swap".to_string(),
+                provider: ProviderId::Buttplug,
+                name: "Swap Fixture".to_string(),
+                kind: Some("fixture".to_string()),
+                battery: None,
+                capabilities: vec![Capability {
+                    feature: "Vibrate".to_string(),
+                    max: Some(20),
+                    native: "Vibrate".to_string(),
+                    steps: Some(20),
+                }],
+                capability_source: "fixture",
+                class_marks: Vec::new(),
+                diagnostics: None,
+            }])
+        }
+
+        fn execute(&self, plan: &AllowedOutput) -> Result<(), AcheError> {
+            if self.fail.load(std::sync::atomic::Ordering::SeqCst) {
+                return crate::error::err(
+                    ErrorCode::TargetUnreachable,
+                    "swap backend: execute failed (injected)",
+                );
+            }
+            self.executed
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner())
+                .push(plan.clone());
+            Ok(())
+        }
+
+        fn zero(&self) -> Result<bool, AcheError> {
+            *self
+                .zeros
+                .lock()
+                .unwrap_or_else(|poison| poison.into_inner()) += 1;
+            Ok(true)
+        }
+    }
+
+    /// The one core flow both backends are driven through, unchanged:
+    /// discover, refused while disarmed, arm, gated function,
+    /// over-ceiling refused. Callers assert on their own backend's
+    /// recorded plans afterwards.
+    fn swap_gate_flow(server: &Server, device_id: &str) {
+        let (devices, is_error) = payload(&call(server, "ache_devices", json!({})));
+        assert!(!is_error);
+        let visible = devices["devices"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|device| device["id"] == device_id);
+        assert!(visible, "the swapped-in backend's device is visible");
+        let args = json!({"feature": "Vibrate", "strength": 5, "time_sec": 5, "device": device_id});
+        let (denied, is_error) = payload(&call(server, "lovense_function", args.clone()));
+        assert!(is_error);
+        assert_eq!(denied["error"]["code"], "not_armed");
+        arm(server);
+        let (ran, is_error) = payload(&call(server, "lovense_function", args));
+        assert!(!is_error);
+        assert_eq!(ran["device"], device_id);
+        assert_eq!(ran["effective"]["strength"], 5);
+        let over = json!({"feature": "Vibrate", "strength": 25, "time_sec": 5, "device": device_id});
+        let (refused, is_error) = payload(&call(server, "lovense_function", over));
+        assert!(is_error);
+        assert_eq!(refused["error"]["code"], "over_ceiling");
+    }
+
+    #[test]
+    fn driver_swap_two_backends_behind_one_core() {
+        // Backend one: the shipped fixture provider.
+        let (server, executed, zeros, ..) = unified();
+        swap_gate_flow(&server, "buttplug:0");
+        assert_eq!(executed.lock().unwrap().len(), 1, "one gate plan ran");
+        let (stopped, is_error) = payload(&call(&server, "lovense_stop", json!({})));
+        assert!(!is_error);
+        assert_eq!(stopped["stop_sent"], true);
+        assert!(*zeros.lock().unwrap() >= 1, "stop zeroed the backend");
+        assert_eq!(status_of(&server)["armed"], false);
+
+        // Backend two: an independent implementation, same slot,
+        // same core, same flow — plus a mid-flow execute failure.
+        let backend = SwapBackend::default();
+        let probe = backend.clone();
+        let server = Server::new(Config::default(), Some(Box::new(MockTransport::new())))
+            .with_buttplug(Box::new(backend));
+        swap_gate_flow(&server, "buttplug:swap");
+        assert_eq!(probe.executed.lock().unwrap().len(), 1, "one gate plan ran");
+        let (stopped, is_error) = payload(&call(&server, "lovense_stop", json!({})));
+        assert!(!is_error);
+        assert_eq!(stopped["stop_sent"], true);
+        assert!(*probe.zeros.lock().unwrap() >= 1, "stop zeroed the backend");
+        assert_eq!(status_of(&server)["armed"], false);
+        // The backend errors mid-turn: typed refusal, output zeroed,
+        // master latched off, and nothing resumes on recovery.
+        probe
+            .fail
+            .store(true, std::sync::atomic::Ordering::SeqCst);
+        arm(&server);
+        let args =
+            json!({"feature": "Vibrate", "strength": 5, "time_sec": 5, "device": "buttplug:swap"});
+        let (error, is_error) = payload(&call(&server, "lovense_function", args.clone()));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "target_unreachable");
+        assert_eq!(status_of(&server)["armed"], false);
+        probe
+            .fail
+            .store(false, std::sync::atomic::Ordering::SeqCst);
+        let (error, is_error) = payload(&call(&server, "lovense_function", args));
+        assert!(is_error);
+        assert_eq!(error["error"]["code"], "not_armed", "no resume on recovery");
+    }
+
     #[test]
     fn pattern_on_a_buttplug_device_executes_the_planned_values() {
         let (server, executed, ..) = unified();
