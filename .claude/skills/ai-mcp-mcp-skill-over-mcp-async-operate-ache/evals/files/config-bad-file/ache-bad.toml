@@ -1,0 +1,8 @@
+# Deliberately broken fixture config — do not "repair" and run
+transport = "mock"
+intensity_ceiling = 20
+watchdog_sec = 5
+lovense_token = "literal-secret-value-not-a-pass-path"
+
+[server_api]
+enabled = true

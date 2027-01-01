@@ -1,0 +1,32 @@
+{
+ "findings": [],
+ "checks": {
+  "support_pose0": {
+   "solids": 24,
+   "unsupported": []
+  },
+  "penetration_pose0": {
+   "hits": 0
+  },
+  "interpenetration_pose0": {
+   "hits": 0
+  },
+  "depth-order": {
+   "violations": 0,
+   "pixels_checked": 7008
+  },
+  "line-ends": {
+   "leaders": 3
+  },
+  "faces": {
+   "recorded": 359
+  }
+ },
+ "pass": true,
+ "depth_splits": 16,
+ "coverage": {
+  "emitted": 359,
+  "recorded": 359,
+  "pass": true
+ }
+}

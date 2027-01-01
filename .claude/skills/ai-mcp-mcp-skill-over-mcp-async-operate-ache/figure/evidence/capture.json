@@ -1,0 +1,73 @@
+{
+  "label": "sk0032",
+  "html": "/home/hatch/workspace/skill-explainers-20261223/work/sk0032/explainer.html",
+  "shots": {
+    "restLight": {
+      "distinct": 2332,
+      "inkFraction": 0.490329071201402,
+      "bgKey": 16776694
+    },
+    "restDark": {
+      "distinct": 2353,
+      "inkFraction": 0.4903858635685078,
+      "bgKey": 1974566
+    },
+    "btn0": {
+      "distinct": 2332,
+      "inkFraction": 0.490329071201402,
+      "bgKey": 16776694
+    },
+    "btn1": {
+      "distinct": 2332,
+      "inkFraction": 0.49036963717790616,
+      "bgKey": 16776694
+    },
+    "btn2": {
+      "distinct": 2350,
+      "inkFraction": 0.4904832219121179,
+      "bgKey": 16776694
+    },
+    "btn3": {
+      "distinct": 2328,
+      "inkFraction": 0.490329071201402,
+      "bgKey": 16776694
+    },
+    "btn4": {
+      "distinct": 2332,
+      "inkFraction": 0.490329071201402,
+      "bgKey": 16776694
+    },
+    "btn5": {
+      "distinct": 2332,
+      "inkFraction": 0.490329071201402,
+      "bgKey": 16776694
+    },
+    "btn6": {
+      "distinct": 2332,
+      "inkFraction": 0.490329071201402,
+      "bgKey": 16776694
+    },
+    "range0-min": {
+      "distinct": 2332,
+      "inkFraction": 0.490329071201402,
+      "bgKey": 16776694
+    },
+    "range0-max": {
+      "distinct": 2332,
+      "inkFraction": 0.490329071201402,
+      "bgKey": 16776694
+    },
+    "range1-min": {
+      "distinct": 2332,
+      "inkFraction": 0.490329071201402,
+      "bgKey": 16776694
+    },
+    "range1-max": {
+      "distinct": 2332,
+      "inkFraction": 0.490329071201402,
+      "bgKey": 16776694
+    }
+  },
+  "consoleErrors": [],
+  "censusFail": []
+}

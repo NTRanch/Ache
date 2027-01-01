@@ -1,0 +1,7 @@
+# Fixture ache config — defaults posture (mock transport, no real target)
+transport = "mock"
+intensity_ceiling = 20
+watchdog_secs = 5
+
+[buttplug]
+enabled = true
